@@ -1,0 +1,10 @@
+# ninja log v6
+9	915	7720963849754545	loraGC_autogen/timestamp	792d6090fb72ae8
+9	915	7720963849754545	loraGC_autogen/mocs_compilation.cpp	792d6090fb72ae8
+9	915	7720963849754545	C:/Users/80911/Documents/QT/LORA/loraGC/build/Desktop_Qt_6_8_1_MSVC2022_64bit-Debug/loraGC_autogen/timestamp	792d6090fb72ae8
+9	915	7720963849754545	C:/Users/80911/Documents/QT/LORA/loraGC/build/Desktop_Qt_6_8_1_MSVC2022_64bit-Debug/loraGC_autogen/mocs_compilation.cpp	792d6090fb72ae8
+924	4592	7720963850447085	CMakeFiles/loraGC.dir/main.cpp.obj	e2d6ae90f2aa9074
+926	4675	7720963850472148	CMakeFiles/loraGC.dir/mainwindow.cpp.obj	575f9f9209e6896d
+921	6216	7720963850417083	CMakeFiles/loraGC.dir/loraGC_autogen/mocs_compilation.cpp.obj	d71246eaa0de2ba7
+929	6675	7720963850492195	CMakeFiles/loraGC.dir/qcustomplot.cpp.obj	7cb23d0f29ee1682
+6676	7098	7720963907967184	loraGC.exe	f63d74c66de3a3a0

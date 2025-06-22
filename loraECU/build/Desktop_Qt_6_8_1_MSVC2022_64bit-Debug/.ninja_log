@@ -1,0 +1,14 @@
+# ninja log v6
+9	1048	7720967990137640	loraECU_autogen/timestamp	9eba9e5a5b10c142
+9	1048	7720967990137640	loraECU_autogen/mocs_compilation.cpp	9eba9e5a5b10c142
+9	1048	7720967990137640	C:/Users/80911/Documents/QT/LORA/loraECU/build/Desktop_Qt_6_8_1_MSVC2022_64bit-Debug/loraECU_autogen/timestamp	9eba9e5a5b10c142
+9	1048	7720967990137640	C:/Users/80911/Documents/QT/LORA/loraECU/build/Desktop_Qt_6_8_1_MSVC2022_64bit-Debug/loraECU_autogen/mocs_compilation.cpp	9eba9e5a5b10c142
+1055	4828	7720967990830826	CMakeFiles/loraECU.dir/main.cpp.obj	cbc83a98405fccda
+1053	6422	7720967990807681	CMakeFiles/loraECU.dir/loraECU_autogen/mocs_compilation.cpp.obj	a2cba76de6897771
+1061	6971	7720967990885950	CMakeFiles/loraECU.dir/qcustomplot.cpp.obj	ecfbe53b96d32c79
+19	746	7720970461012933	loraECU_autogen/timestamp	9eba9e5a5b10c142
+19	746	7720970461012933	loraECU_autogen/mocs_compilation.cpp	9eba9e5a5b10c142
+19	746	7720970461012933	C:/Users/80911/Documents/QT/LORA/loraECU/build/Desktop_Qt_6_8_1_MSVC2022_64bit-Debug/loraECU_autogen/timestamp	9eba9e5a5b10c142
+19	746	7720970461012933	C:/Users/80911/Documents/QT/LORA/loraECU/build/Desktop_Qt_6_8_1_MSVC2022_64bit-Debug/loraECU_autogen/mocs_compilation.cpp	9eba9e5a5b10c142
+747	4411	7720970468299118	CMakeFiles/loraECU.dir/mainwindow.cpp.obj	c09329f8805619b9
+4411	4849	7720970504945810	loraECU.exe	aa9bcbb0ef0f8055

@@ -1,0 +1,79 @@
+{
+	"configurations" : 
+	[
+		{
+			"directories" : 
+			[
+				{
+					"build" : ".",
+					"hasInstallRule" : true,
+					"jsonFile" : "directory-.-Release-154873d4f79050e81901.json",
+					"minimumCMakeVersion" : 
+					{
+						"string" : "3.16"
+					},
+					"projectIndex" : 0,
+					"source" : ".",
+					"targetIndexes" : 
+					[
+						0,
+						1,
+						2
+					]
+				}
+			],
+			"name" : "Release",
+			"projects" : 
+			[
+				{
+					"directoryIndexes" : 
+					[
+						0
+					],
+					"name" : "loraECU",
+					"targetIndexes" : 
+					[
+						0,
+						1,
+						2
+					]
+				}
+			],
+			"targets" : 
+			[
+				{
+					"directoryIndex" : 0,
+					"id" : "loraECU::@6890427a1f51a3e7e1df",
+					"jsonFile" : "target-loraECU-Release-cbd8e68fd86728b8516f.json",
+					"name" : "loraECU",
+					"projectIndex" : 0
+				},
+				{
+					"directoryIndex" : 0,
+					"id" : "loraECU_autogen::@6890427a1f51a3e7e1df",
+					"jsonFile" : "target-loraECU_autogen-Release-63173824bd7716a076b3.json",
+					"name" : "loraECU_autogen",
+					"projectIndex" : 0
+				},
+				{
+					"directoryIndex" : 0,
+					"id" : "loraECU_autogen_timestamp_deps::@6890427a1f51a3e7e1df",
+					"jsonFile" : "target-loraECU_autogen_timestamp_deps-Release-90cfa9541b332d89fedc.json",
+					"name" : "loraECU_autogen_timestamp_deps",
+					"projectIndex" : 0
+				}
+			]
+		}
+	],
+	"kind" : "codemodel",
+	"paths" : 
+	{
+		"build" : "C:/Users/80911/Documents/QT/LORA/loraECU/build/Desktop_Qt_6_8_1_MSVC2022_64bit-Release",
+		"source" : "C:/Users/80911/Documents/QT/LORA/loraECU"
+	},
+	"version" : 
+	{
+		"major" : 2,
+		"minor" : 7
+	}
+}

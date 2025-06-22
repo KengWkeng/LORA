@@ -1,0 +1,79 @@
+{
+	"configurations" : 
+	[
+		{
+			"directories" : 
+			[
+				{
+					"build" : ".",
+					"hasInstallRule" : true,
+					"jsonFile" : "directory-.-Release-b8387a6c17c0650bbb3e.json",
+					"minimumCMakeVersion" : 
+					{
+						"string" : "3.16"
+					},
+					"projectIndex" : 0,
+					"source" : ".",
+					"targetIndexes" : 
+					[
+						0,
+						1,
+						2
+					]
+				}
+			],
+			"name" : "Release",
+			"projects" : 
+			[
+				{
+					"directoryIndexes" : 
+					[
+						0
+					],
+					"name" : "loraGC",
+					"targetIndexes" : 
+					[
+						0,
+						1,
+						2
+					]
+				}
+			],
+			"targets" : 
+			[
+				{
+					"directoryIndex" : 0,
+					"id" : "loraGC::@6890427a1f51a3e7e1df",
+					"jsonFile" : "target-loraGC-Release-a67cc14dde9d26eef813.json",
+					"name" : "loraGC",
+					"projectIndex" : 0
+				},
+				{
+					"directoryIndex" : 0,
+					"id" : "loraGC_autogen::@6890427a1f51a3e7e1df",
+					"jsonFile" : "target-loraGC_autogen-Release-a8b506e0ac0455ff41fc.json",
+					"name" : "loraGC_autogen",
+					"projectIndex" : 0
+				},
+				{
+					"directoryIndex" : 0,
+					"id" : "loraGC_autogen_timestamp_deps::@6890427a1f51a3e7e1df",
+					"jsonFile" : "target-loraGC_autogen_timestamp_deps-Release-364d9e1f473bac566567.json",
+					"name" : "loraGC_autogen_timestamp_deps",
+					"projectIndex" : 0
+				}
+			]
+		}
+	],
+	"kind" : "codemodel",
+	"paths" : 
+	{
+		"build" : "C:/Users/80911/Documents/QT/LORA/loraGC/build/Desktop_Qt_6_8_1_MSVC2022_64bit-Release",
+		"source" : "C:/Users/80911/Documents/QT/LORA/loraGC"
+	},
+	"version" : 
+	{
+		"major" : 2,
+		"minor" : 7
+	}
+}
