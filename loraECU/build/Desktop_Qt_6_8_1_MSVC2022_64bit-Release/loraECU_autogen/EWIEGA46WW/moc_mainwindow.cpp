@@ -168,6 +168,141 @@ void DataTransmissionThread::rawDataTransmitted(const QByteArray & _t1)
     QMetaObject::activate(this, &staticMetaObject, 1, _a);
 }
 namespace {
+struct qt_meta_tag_ZN17DataReceiveThreadE_t {};
+} // unnamed namespace
+
+
+#ifdef QT_MOC_HAS_STRINGDATA
+static constexpr auto qt_meta_stringdata_ZN17DataReceiveThreadE = QtMocHelpers::stringData(
+    "DataReceiveThread",
+    "commandReceived",
+    "",
+    "FlightCommand",
+    "cmd",
+    "receiveError",
+    "error"
+);
+#else  // !QT_MOC_HAS_STRINGDATA
+#error "qtmochelpers.h not found or too old."
+#endif // !QT_MOC_HAS_STRINGDATA
+
+Q_CONSTINIT static const uint qt_meta_data_ZN17DataReceiveThreadE[] = {
+
+ // content:
+      12,       // revision
+       0,       // classname
+       0,    0, // classinfo
+       2,   14, // methods
+       0,    0, // properties
+       0,    0, // enums/sets
+       0,    0, // constructors
+       0,       // flags
+       2,       // signalCount
+
+ // signals: name, argc, parameters, tag, flags, initial metatype offsets
+       1,    1,   26,    2, 0x06,    1 /* Public */,
+       5,    1,   29,    2, 0x06,    3 /* Public */,
+
+ // signals: parameters
+    QMetaType::Void, 0x80000000 | 3,    4,
+    QMetaType::Void, QMetaType::QString,    6,
+
+       0        // eod
+};
+
+Q_CONSTINIT const QMetaObject DataReceiveThread::staticMetaObject = { {
+    QMetaObject::SuperData::link<QThread::staticMetaObject>(),
+    qt_meta_stringdata_ZN17DataReceiveThreadE.offsetsAndSizes,
+    qt_meta_data_ZN17DataReceiveThreadE,
+    qt_static_metacall,
+    nullptr,
+    qt_incomplete_metaTypeArray<qt_meta_tag_ZN17DataReceiveThreadE_t,
+        // Q_OBJECT / Q_GADGET
+        QtPrivate::TypeAndForceComplete<DataReceiveThread, std::true_type>,
+        // method 'commandReceived'
+        QtPrivate::TypeAndForceComplete<void, std::false_type>,
+        QtPrivate::TypeAndForceComplete<FlightCommand, std::false_type>,
+        // method 'receiveError'
+        QtPrivate::TypeAndForceComplete<void, std::false_type>,
+        QtPrivate::TypeAndForceComplete<const QString &, std::false_type>
+    >,
+    nullptr
+} };
+
+void DataReceiveThread::qt_static_metacall(QObject *_o, QMetaObject::Call _c, int _id, void **_a)
+{
+    auto *_t = static_cast<DataReceiveThread *>(_o);
+    if (_c == QMetaObject::InvokeMetaMethod) {
+        switch (_id) {
+        case 0: _t->commandReceived((*reinterpret_cast< std::add_pointer_t<FlightCommand>>(_a[1]))); break;
+        case 1: _t->receiveError((*reinterpret_cast< std::add_pointer_t<QString>>(_a[1]))); break;
+        default: ;
+        }
+    }
+    if (_c == QMetaObject::IndexOfMethod) {
+        int *result = reinterpret_cast<int *>(_a[0]);
+        {
+            using _q_method_type = void (DataReceiveThread::*)(FlightCommand );
+            if (_q_method_type _q_method = &DataReceiveThread::commandReceived; *reinterpret_cast<_q_method_type *>(_a[1]) == _q_method) {
+                *result = 0;
+                return;
+            }
+        }
+        {
+            using _q_method_type = void (DataReceiveThread::*)(const QString & );
+            if (_q_method_type _q_method = &DataReceiveThread::receiveError; *reinterpret_cast<_q_method_type *>(_a[1]) == _q_method) {
+                *result = 1;
+                return;
+            }
+        }
+    }
+}
+
+const QMetaObject *DataReceiveThread::metaObject() const
+{
+    return QObject::d_ptr->metaObject ? QObject::d_ptr->dynamicMetaObject() : &staticMetaObject;
+}
+
+void *DataReceiveThread::qt_metacast(const char *_clname)
+{
+    if (!_clname) return nullptr;
+    if (!strcmp(_clname, qt_meta_stringdata_ZN17DataReceiveThreadE.stringdata0))
+        return static_cast<void*>(this);
+    return QThread::qt_metacast(_clname);
+}
+
+int DataReceiveThread::qt_metacall(QMetaObject::Call _c, int _id, void **_a)
+{
+    _id = QThread::qt_metacall(_c, _id, _a);
+    if (_id < 0)
+        return _id;
+    if (_c == QMetaObject::InvokeMetaMethod) {
+        if (_id < 2)
+            qt_static_metacall(this, _c, _id, _a);
+        _id -= 2;
+    }
+    if (_c == QMetaObject::RegisterMethodArgumentMetaType) {
+        if (_id < 2)
+            *reinterpret_cast<QMetaType *>(_a[0]) = QMetaType();
+        _id -= 2;
+    }
+    return _id;
+}
+
+// SIGNAL 0
+void DataReceiveThread::commandReceived(FlightCommand _t1)
+{
+    void *_a[] = { nullptr, const_cast<void*>(reinterpret_cast<const void*>(std::addressof(_t1))) };
+    QMetaObject::activate(this, &staticMetaObject, 0, _a);
+}
+
+// SIGNAL 1
+void DataReceiveThread::receiveError(const QString & _t1)
+{
+    void *_a[] = { nullptr, const_cast<void*>(reinterpret_cast<const void*>(std::addressof(_t1))) };
+    QMetaObject::activate(this, &staticMetaObject, 1, _a);
+}
+namespace {
 struct qt_meta_tag_ZN10MainWindowE_t {};
 } // unnamed namespace
 
@@ -192,8 +327,7 @@ static constexpr auto qt_meta_stringdata_ZN10MainWindowE = QtMocHelpers::stringD
     "onTakeoffLEDTimeout",
     "onLandLEDTimeout",
     "onHoverLEDTimeout",
-    "onReturnLEDTimeout",
-    "onTransmissionBlink"
+    "onReturnLEDTimeout"
 );
 #else  // !QT_MOC_HAS_STRINGDATA
 #error "qtmochelpers.h not found or too old."
@@ -205,7 +339,7 @@ Q_CONSTINIT static const uint qt_meta_data_ZN10MainWindowE[] = {
       12,       // revision
        0,       // classname
        0,    0, // classinfo
-      15,   14, // methods
+      14,   14, // methods
        0,    0, // properties
        0,    0, // enums/sets
        0,    0, // constructors
@@ -213,21 +347,20 @@ Q_CONSTINIT static const uint qt_meta_data_ZN10MainWindowE[] = {
        0,       // signalCount
 
  // slots: name, argc, parameters, tag, flags, initial metatype offsets
-       1,    0,  104,    2, 0x08,    1 /* Private */,
-       3,    0,  105,    2, 0x08,    2 /* Private */,
-       4,    0,  106,    2, 0x08,    3 /* Private */,
-       5,    0,  107,    2, 0x08,    4 /* Private */,
-       6,    0,  108,    2, 0x08,    5 /* Private */,
-       7,    0,  109,    2, 0x08,    6 /* Private */,
-       8,    1,  110,    2, 0x08,    7 /* Private */,
-      11,    1,  113,    2, 0x08,    9 /* Private */,
-      13,    0,  116,    2, 0x08,   11 /* Private */,
-      14,    0,  117,    2, 0x08,   12 /* Private */,
-      15,    0,  118,    2, 0x08,   13 /* Private */,
-      16,    0,  119,    2, 0x08,   14 /* Private */,
-      17,    0,  120,    2, 0x08,   15 /* Private */,
-      18,    0,  121,    2, 0x08,   16 /* Private */,
-      19,    0,  122,    2, 0x08,   17 /* Private */,
+       1,    0,   98,    2, 0x08,    1 /* Private */,
+       3,    0,   99,    2, 0x08,    2 /* Private */,
+       4,    0,  100,    2, 0x08,    3 /* Private */,
+       5,    0,  101,    2, 0x08,    4 /* Private */,
+       6,    0,  102,    2, 0x08,    5 /* Private */,
+       7,    0,  103,    2, 0x08,    6 /* Private */,
+       8,    1,  104,    2, 0x08,    7 /* Private */,
+      11,    1,  107,    2, 0x08,    9 /* Private */,
+      13,    0,  110,    2, 0x08,   11 /* Private */,
+      14,    0,  111,    2, 0x08,   12 /* Private */,
+      15,    0,  112,    2, 0x08,   13 /* Private */,
+      16,    0,  113,    2, 0x08,   14 /* Private */,
+      17,    0,  114,    2, 0x08,   15 /* Private */,
+      18,    0,  115,    2, 0x08,   16 /* Private */,
 
  // slots: parameters
     QMetaType::Void,
@@ -238,7 +371,6 @@ Q_CONSTINIT static const uint qt_meta_data_ZN10MainWindowE[] = {
     QMetaType::Void,
     QMetaType::Void, 0x80000000 | 9,   10,
     QMetaType::Void, QMetaType::QByteArray,   12,
-    QMetaType::Void,
     QMetaType::Void,
     QMetaType::Void,
     QMetaType::Void,
@@ -287,8 +419,6 @@ Q_CONSTINIT const QMetaObject MainWindow::staticMetaObject = { {
         // method 'onHoverLEDTimeout'
         QtPrivate::TypeAndForceComplete<void, std::false_type>,
         // method 'onReturnLEDTimeout'
-        QtPrivate::TypeAndForceComplete<void, std::false_type>,
-        // method 'onTransmissionBlink'
         QtPrivate::TypeAndForceComplete<void, std::false_type>
     >,
     nullptr
@@ -313,7 +443,6 @@ void MainWindow::qt_static_metacall(QObject *_o, QMetaObject::Call _c, int _id, 
         case 11: _t->onLandLEDTimeout(); break;
         case 12: _t->onHoverLEDTimeout(); break;
         case 13: _t->onReturnLEDTimeout(); break;
-        case 14: _t->onTransmissionBlink(); break;
         default: ;
         }
     }
@@ -338,14 +467,14 @@ int MainWindow::qt_metacall(QMetaObject::Call _c, int _id, void **_a)
     if (_id < 0)
         return _id;
     if (_c == QMetaObject::InvokeMetaMethod) {
-        if (_id < 15)
+        if (_id < 14)
             qt_static_metacall(this, _c, _id, _a);
-        _id -= 15;
+        _id -= 14;
     }
     if (_c == QMetaObject::RegisterMethodArgumentMetaType) {
-        if (_id < 15)
+        if (_id < 14)
             *reinterpret_cast<QMetaType *>(_a[0]) = QMetaType();
-        _id -= 15;
+        _id -= 14;
     }
     return _id;
 }

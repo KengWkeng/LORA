@@ -11,6 +11,10 @@
 #include <QTimer>
 #include <QThread>
 #include <QMutex>
+#include <QMutexLocker>
+#include <QAtomicInt>
+#include <QQueue>
+#include <QWaitCondition>
 #include <QDateTime>
 #include <QDir>
 #include <QTextStream>
@@ -19,7 +23,119 @@
 #include <QGridLayout>
 #include <QGroupBox>
 #include <QDebug>
+#include <QElapsedTimer>
 #include "qcustomplot.h"
+
+// 串口访问管理器 - 确保线程安全的串口读写操作
+class SerialPortManager {
+public:
+    static SerialPortManager& instance() {
+        static SerialPortManager instance;
+        return instance;
+    }
+
+    void setSerialPort(QSerialPort *port) {
+        QMutexLocker locker(&m_mutex);
+        m_serialPort = port;
+        qDebug() << "串口管理器：设置串口对象" << (port ? "成功" : "为空") << " - 线程ID:" << QThread::currentThreadId();
+    }
+
+    // 线程安全的串口读取操作 - 增强调试版本
+    QByteArray readData() {
+        QMutexLocker locker(&m_mutex);
+        if (m_serialPort && m_serialPort->isOpen()) {
+            QByteArray data = m_serialPort->readAll();
+            if (!data.isEmpty()) {
+                // 详细的读取调试信息
+                static int readCount = 0;
+                static int totalBytesRead = 0;
+                readCount++;
+                totalBytesRead += data.size();
+
+                // 每100次读取输出一次统计信息
+                if (readCount % 100 == 0) {
+                    qDebug() << "=== 串口管理器读取统计 ===";
+                    qDebug() << "读取次数:" << readCount;
+                    qDebug() << "累计字节数:" << totalBytesRead;
+                    qDebug() << "平均每次读取:" << (totalBytesRead / readCount) << "字节";
+                    qDebug() << "当前线程ID:" << QThread::currentThreadId();
+                    qDebug() << "当前数据包大小:" << data.size() << "字节";
+                    qDebug() << "十六进制数据:" << data.toHex(' ').toUpper();
+                    qDebug() << "========================";
+                }
+            }
+            return data;
+        }
+        return QByteArray();
+    }
+
+    // 线程安全的串口写入操作 - 增强调试版本
+    qint64 writeData(const QByteArray &data) {
+        QMutexLocker locker(&m_mutex);
+        if (m_serialPort && m_serialPort->isOpen()) {
+            qint64 bytesWritten = m_serialPort->write(data);
+
+            // 详细的写入调试信息
+            static int writeCount = 0;
+            static int totalBytesWritten = 0;
+            writeCount++;
+            totalBytesWritten += bytesWritten;
+
+            // 每50次写入输出一次统计信息
+            if (writeCount % 50 == 0) {
+                qDebug() << "=== 串口管理器写入统计 ===";
+                qDebug() << "写入次数:" << writeCount;
+                qDebug() << "累计字节数:" << totalBytesWritten;
+                qDebug() << "平均每次写入:" << (totalBytesWritten / writeCount) << "字节";
+                qDebug() << "当前线程ID:" << QThread::currentThreadId();
+                qDebug() << "当前写入:" << bytesWritten << "/" << data.size() << "字节";
+                qDebug() << "十六进制数据:" << data.toHex(' ').toUpper();
+                qDebug() << "========================";
+            }
+
+            return bytesWritten;
+        }
+        return -1;
+    }
+
+    // 线程安全的数据可用性检查
+    bool hasDataAvailable() {
+        QMutexLocker locker(&m_mutex);
+        if (m_serialPort && m_serialPort->isOpen()) {
+            return m_serialPort->bytesAvailable() > 0;
+        }
+        return false;
+    }
+
+    // 线程安全的非阻塞等待数据（优化版本，减少阻塞时间）
+    bool waitForData(int timeoutMs) {
+        QMutexLocker locker(&m_mutex);
+        if (m_serialPort && m_serialPort->isOpen()) {
+            return m_serialPort->waitForReadyRead(timeoutMs);
+        }
+        return false;
+    }
+
+    // 检查串口连接状态
+    bool isConnected() {
+        QMutexLocker locker(&m_mutex);
+        return m_serialPort && m_serialPort->isOpen();
+    }
+
+    // 获取可用字节数
+    qint64 bytesAvailable() {
+        QMutexLocker locker(&m_mutex);
+        if (m_serialPort && m_serialPort->isOpen()) {
+            return m_serialPort->bytesAvailable();
+        }
+        return 0;
+    }
+
+private:
+    SerialPortManager() : m_serialPort(nullptr) {}
+    QSerialPort *m_serialPort;
+    QMutex m_mutex; // 全局串口访问互斥锁
+};
 
 // 通信协议定义 - 符合实际RS232协议规范
 #pragma pack(push, 1)
@@ -115,14 +231,13 @@ private:
     void closeCSVFile();
 };
 
-// 数据采集线程类
+// 数据采集线程类 - 专门处理ECU→GS数据接收
 class DataCollectionThread : public QThread {
     Q_OBJECT
 
 public:
     explicit DataCollectionThread(QObject *parent = nullptr);
     ~DataCollectionThread();
-    void setSerialPort(QSerialPort *port);
     void startCollection();
     void stopCollection();
 
@@ -132,11 +247,15 @@ protected:
 signals:
     void dataReceived(const SensorData &data);
     void rawDataReceived(const QByteArray &data);
+    void communicationStatusChanged(bool receiving); // 新增：通信状态变化信号
 
 private:
-    QSerialPort *m_serialPort;
     QAtomicInt m_running; // 使用原子操作确保线程安全
-    QMutex m_serialMutex; // 串口访问互斥锁，防止读写冲突
+
+    // 性能监控变量
+    QElapsedTimer m_performanceTimer;
+    QAtomicInt m_totalFramesProcessed;
+    QAtomicInt m_totalBytesReceived;
 
     quint8 calculateChecksum(const quint8 *data, int length);
     bool validateECUFrame(const ECUToGSFrame &frame); // 验证ECU→GS数据帧
@@ -151,7 +270,6 @@ class DataTransmissionThread : public QThread {
 public:
     explicit DataTransmissionThread(QObject *parent = nullptr);
     ~DataTransmissionThread();
-    void setSerialPort(QSerialPort *port);
     void startTransmission();
     void stopTransmission();
     void sendCommand(FlightCommand cmd); // 线程安全的指令发送
@@ -164,12 +282,14 @@ signals:
     void transmissionError(const QString &error);
 
 private:
-    QSerialPort *m_serialPort;
     QAtomicInt m_running; // 使用原子操作确保线程安全
-    QMutex m_serialMutex; // 串口访问互斥锁，防止读写冲突
     QMutex m_commandMutex; // 指令队列互斥锁
     QQueue<FlightCommand> m_commandQueue; // 待发送指令队列
     QWaitCondition m_commandAvailable; // 指令可用条件变量
+
+    // 性能监控变量
+    QElapsedTimer m_performanceTimer;
+    QAtomicInt m_totalCommandsSent;
 
     quint8 calculateChecksum(const quint8 *data, int length);
     GSToECUFrame buildGSFrame(FlightCommand cmd); // 构建GS→ECU指令帧
@@ -206,6 +326,10 @@ private slots:
     void onRecordingStarted(const QString &fileName);
     void onRecordingStopped();
     void onRecordingError(const QString &error);
+
+    // 新增：通信状态监控槽函数
+    void onCommunicationStatusChanged(bool receiving);
+    void monitorThreadHealth(); // 线程健康监控
 
 private:
     Ui::MainWindow *ui;
@@ -256,6 +380,10 @@ private:
     QTimer *m_plotUpdateTimer;
     QTimer *m_threadMonitorTimer; // 线程健康监控定时器
 
+    // 通信状态监控
+    QElapsedTimer m_lastDataReceivedTimer; // 最后接收数据时间
+    bool m_isReceivingData; // 当前是否正在接收数据
+
     // 数据存储 - 使用互斥锁保护的线程安全数据缓冲区
     QMutex m_dataBufferMutex;
     QVector<double> m_timeData;
@@ -268,6 +396,9 @@ private:
     QVector<double> m_fuelPressureData;
     QVector<double> m_intakePressureData;
 
+    // 当前飞行状态 - 用于状态指示灯持续显示
+    FlightCommand m_currentFlightCommand;
+
     void setupUI();
     void setupSerialPort();
     void setupPlots();
@@ -279,7 +410,6 @@ private:
     void activateFlightLED(FlightCommand cmd);
     void updateCommStatusLED(bool connected, bool receiving);
     void clearAllPlots(); // 清除所有图表数据的新函数
-    void monitorThreadHealth(); // 监控线程健康状态的新函数
 };
 
 #endif // MAINWINDOW_H

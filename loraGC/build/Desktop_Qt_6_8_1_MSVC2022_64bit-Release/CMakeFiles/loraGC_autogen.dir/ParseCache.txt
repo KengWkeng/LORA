@@ -3,6 +3,7 @@ C:/Users/80911/Documents/QT/LORA/loraGC/mainwindow.h
  mmc:Q_OBJECT
  mdp:C:/Users/80911/Documents/QT/LORA/loraGC/mainwindow.h
  mdp:C:/Users/80911/Documents/QT/LORA/loraGC/qcustomplot.h
+ mdp:D:/Qt/6.8.1/msvc2022_64/include/QtCore/QAtomicInt
  mdp:D:/Qt/6.8.1/msvc2022_64/include/QtCore/QCache
  mdp:D:/Qt/6.8.1/msvc2022_64/include/QtCore/QDateTime
  mdp:D:/Qt/6.8.1/msvc2022_64/include/QtCore/QDeadlineTimer
@@ -18,9 +19,11 @@ C:/Users/80911/Documents/QT/LORA/loraGC/mainwindow.h
  mdp:D:/Qt/6.8.1/msvc2022_64/include/QtCore/QMetaType
  mdp:D:/Qt/6.8.1/msvc2022_64/include/QtCore/QMultiMap
  mdp:D:/Qt/6.8.1/msvc2022_64/include/QtCore/QMutex
+ mdp:D:/Qt/6.8.1/msvc2022_64/include/QtCore/QMutexLocker
  mdp:D:/Qt/6.8.1/msvc2022_64/include/QtCore/QObject
  mdp:D:/Qt/6.8.1/msvc2022_64/include/QtCore/QPointF
  mdp:D:/Qt/6.8.1/msvc2022_64/include/QtCore/QPointer
+ mdp:D:/Qt/6.8.1/msvc2022_64/include/QtCore/QQueue
  mdp:D:/Qt/6.8.1/msvc2022_64/include/QtCore/QRect
  mdp:D:/Qt/6.8.1/msvc2022_64/include/QtCore/QScopedPointer
  mdp:D:/Qt/6.8.1/msvc2022_64/include/QtCore/QSharedPointer
@@ -35,6 +38,7 @@ C:/Users/80911/Documents/QT/LORA/loraGC/mainwindow.h
  mdp:D:/Qt/6.8.1/msvc2022_64/include/QtCore/QTimer
  mdp:D:/Qt/6.8.1/msvc2022_64/include/QtCore/QVariant
  mdp:D:/Qt/6.8.1/msvc2022_64/include/QtCore/QVector
+ mdp:D:/Qt/6.8.1/msvc2022_64/include/QtCore/QWaitCondition
  mdp:D:/Qt/6.8.1/msvc2022_64/include/QtCore/QtCore
  mdp:D:/Qt/6.8.1/msvc2022_64/include/QtCore/QtCoreDepends
  mdp:D:/Qt/6.8.1/msvc2022_64/include/QtCore/QtNumeric
@@ -1168,13 +1172,14 @@ C:/Users/80911/Documents/QT/LORA/loraGC/qcustomplot.h
  mdp:D:/Qt/6.8.1/msvc2022_64/include/QtWidgets/qwidget.h
  mdp:D:/Qt/6.8.1/msvc2022_64/include/QtWidgets/qwidgetaction.h
  mdp:D:/Qt/6.8.1/msvc2022_64/include/QtWidgets/qwizard.h
-C:/Users/80911/Documents/QT/LORA/loraGC/main.cpp
 C:/Users/80911/Documents/QT/LORA/loraGC/qcustomplot.cpp
+C:/Users/80911/Documents/QT/LORA/loraGC/main.cpp
 C:/Users/80911/Documents/QT/LORA/loraGC/mainwindow.cpp
  mid:mainwindow.moc
  mdp:C:/Users/80911/Documents/QT/LORA/loraGC/mainwindow.cpp
  mdp:C:/Users/80911/Documents/QT/LORA/loraGC/mainwindow.h
  mdp:C:/Users/80911/Documents/QT/LORA/loraGC/qcustomplot.h
+ mdp:D:/Qt/6.8.1/msvc2022_64/include/QtCore/QAtomicInt
  mdp:D:/Qt/6.8.1/msvc2022_64/include/QtCore/QCache
  mdp:D:/Qt/6.8.1/msvc2022_64/include/QtCore/QDateTime
  mdp:D:/Qt/6.8.1/msvc2022_64/include/QtCore/QDeadlineTimer
@@ -1190,9 +1195,11 @@ C:/Users/80911/Documents/QT/LORA/loraGC/mainwindow.cpp
  mdp:D:/Qt/6.8.1/msvc2022_64/include/QtCore/QMetaType
  mdp:D:/Qt/6.8.1/msvc2022_64/include/QtCore/QMultiMap
  mdp:D:/Qt/6.8.1/msvc2022_64/include/QtCore/QMutex
+ mdp:D:/Qt/6.8.1/msvc2022_64/include/QtCore/QMutexLocker
  mdp:D:/Qt/6.8.1/msvc2022_64/include/QtCore/QObject
  mdp:D:/Qt/6.8.1/msvc2022_64/include/QtCore/QPointF
  mdp:D:/Qt/6.8.1/msvc2022_64/include/QtCore/QPointer
+ mdp:D:/Qt/6.8.1/msvc2022_64/include/QtCore/QQueue
  mdp:D:/Qt/6.8.1/msvc2022_64/include/QtCore/QRect
  mdp:D:/Qt/6.8.1/msvc2022_64/include/QtCore/QScopedPointer
  mdp:D:/Qt/6.8.1/msvc2022_64/include/QtCore/QSharedPointer
@@ -1207,6 +1214,7 @@ C:/Users/80911/Documents/QT/LORA/loraGC/mainwindow.cpp
  mdp:D:/Qt/6.8.1/msvc2022_64/include/QtCore/QTimer
  mdp:D:/Qt/6.8.1/msvc2022_64/include/QtCore/QVariant
  mdp:D:/Qt/6.8.1/msvc2022_64/include/QtCore/QVector
+ mdp:D:/Qt/6.8.1/msvc2022_64/include/QtCore/QWaitCondition
  mdp:D:/Qt/6.8.1/msvc2022_64/include/QtCore/QtCore
  mdp:D:/Qt/6.8.1/msvc2022_64/include/QtCore/QtCoreDepends
  mdp:D:/Qt/6.8.1/msvc2022_64/include/QtCore/QtNumeric

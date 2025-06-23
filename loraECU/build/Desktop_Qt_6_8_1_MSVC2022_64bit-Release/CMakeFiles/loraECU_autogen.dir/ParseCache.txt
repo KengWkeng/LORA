@@ -1173,7 +1173,6 @@ C:/Users/80911/Documents/QT/LORA/loraECU/qcustomplot.h
  mdp:D:/Qt/6.8.1/msvc2022_64/include/QtWidgets/qwidget.h
  mdp:D:/Qt/6.8.1/msvc2022_64/include/QtWidgets/qwidgetaction.h
  mdp:D:/Qt/6.8.1/msvc2022_64/include/QtWidgets/qwizard.h
-C:/Users/80911/Documents/QT/LORA/loraECU/main.cpp
 C:/Users/80911/Documents/QT/LORA/loraECU/mainwindow.cpp
  mid:mainwindow.moc
  mdp:C:/Users/80911/Documents/QT/LORA/loraECU/mainwindow.cpp
@@ -1775,4 +1774,5 @@ C:/Users/80911/Documents/QT/LORA/loraECU/mainwindow.cpp
  mdp:D:/Qt/6.8.1/msvc2022_64/include/QtWidgets/qwidgetaction.h
  mdp:D:/Qt/6.8.1/msvc2022_64/include/QtWidgets/qwizard.h
  uic:./ui_mainwindow.h
+C:/Users/80911/Documents/QT/LORA/loraECU/main.cpp
 C:/Users/80911/Documents/QT/LORA/loraECU/qcustomplot.cpp

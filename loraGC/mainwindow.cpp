@@ -180,9 +180,10 @@ void DataStorageThread::closeCSVFile()
 
 // DataCollectionThread 实现 - 线程安全优化版本
 DataCollectionThread::DataCollectionThread(QObject *parent)
-    : QThread(parent), m_serialPort(nullptr), m_running(0)
+    : QThread(parent), m_running(0), m_totalFramesProcessed(0), m_totalBytesReceived(0)
 {
     qDebug() << "数据采集线程对象创建 - 主线程ID:" << QThread::currentThreadId();
+    m_performanceTimer.start();
 }
 
 DataCollectionThread::~DataCollectionThread()
@@ -203,20 +204,15 @@ DataCollectionThread::~DataCollectionThread()
     qDebug() << "数据采集线程对象销毁完成";
 }
 
-void DataCollectionThread::setSerialPort(QSerialPort *port)
-{
-    QMutexLocker locker(&m_serialMutex);
-    m_serialPort = port;
-    qDebug() << "数据采集线程：设置串口对象" << (port ? "成功" : "为空") << " - 使用线程安全互斥锁";
-}
+
 
 void DataCollectionThread::startCollection()
 {
-    if (m_running.loadAcquire() == 0 && m_serialPort) {
+    if (m_running.loadAcquire() == 0) {
         m_running.storeRelease(1);
         if (!isRunning()) {
             start();
-            qDebug() << "数据采集线程：启动线程 - 使用原子操作确保线程安全";
+            qDebug() << "数据采集线程：启动线程 - 使用原子操作确保线程安全 - 线程ID:" << QThread::currentThreadId();
         } else {
             qDebug() << "数据采集线程：线程已在运行";
         }
@@ -259,43 +255,56 @@ void DataCollectionThread::run()
         // 检查线程是否应该停止（使用原子操作）
         if (m_running.loadAcquire() == 0) break;
 
-        // 检查串口状态（使用互斥锁保护串口访问）
-        QSerialPort *currentPort = nullptr;
-        {
-            QMutexLocker locker(&m_serialMutex);
-            currentPort = m_serialPort;
-        }
-
-        if (!currentPort || !currentPort->isOpen()) {
+        // 使用串口管理器检查连接状态
+        if (!SerialPortManager::instance().isConnected()) {
             msleep(100); // 串口未连接时减少CPU占用
             continue;
         }
 
         try {
-            // 使用非阻塞方式检查数据可用性
-            if (currentPort->bytesAvailable() > 0 || currentPort->waitForReadyRead(50)) {
-                QByteArray newData = currentPort->readAll();
+            // 优化的数据接收逻辑：先检查可用数据，减少阻塞时间
+            bool hasData = SerialPortManager::instance().hasDataAvailable();
+            if (!hasData) {
+                // 只在没有数据时才等待，且大幅减少等待时间
+                hasData = SerialPortManager::instance().waitForData(10); // 从50ms减少到10ms
+            }
+
+            if (hasData) {
+                QByteArray newData = SerialPortManager::instance().readData();
                 if (!newData.isEmpty()) {
                     dataBuffer.append(newData);
                     totalBytesReceived += newData.size();
-                    qDebug() << "线程接收数据，新数据:" << newData.size() << "字节，缓冲区总计:" << dataBuffer.size() << "字节，累计接收:" << totalBytesReceived << "字节";
+                    m_totalBytesReceived.fetchAndAddRelaxed(newData.size());
 
-                    // 发送原始数据信号
+                    // 发送原始数据信号（减少调试输出频率）
                     emit rawDataReceived(newData);
 
                     // 解析数据帧 - 处理缓冲区中的完整帧
                     int framesProcessed = processDataBuffer(dataBuffer);
                     totalFramesProcessed += framesProcessed;
+                    m_totalFramesProcessed.fetchAndAddRelaxed(framesProcessed);
 
                     // 重置错误计数
                     consecutiveErrors = 0;
 
-                    // 每处理100帧输出一次性能统计
+                    // 增强的性能统计和线程健康监控
                     if (totalFramesProcessed > 0 && totalFramesProcessed % 100 == 0) {
                         qint64 elapsed = performanceTimer.elapsed();
                         double frameRate = (totalFramesProcessed * 1000.0) / elapsed;
                         double dataRate = (totalBytesReceived * 1000.0) / elapsed;
-                        qDebug() << "数据采集性能统计：已处理" << totalFramesProcessed << "帧，帧率" << QString::number(frameRate, 'f', 2) << "fps，数据率" << QString::number(dataRate, 'f', 2) << "bytes/s";
+
+                        qDebug() << "=== 数据采集线程性能报告 ===";
+                        qDebug() << "线程ID:" << QThread::currentThreadId();
+                        qDebug() << "运行时间:" << elapsed << "毫秒";
+                        qDebug() << "处理帧数:" << totalFramesProcessed << "帧";
+                        qDebug() << "接收字节数:" << totalBytesReceived << "字节";
+                        qDebug() << "帧处理速率:" << QString::number(frameRate, 'f', 2) << "帧/秒";
+                        qDebug() << "数据接收速率:" << QString::number(dataRate, 'f', 2) << "字节/秒";
+                        qDebug() << "连续错误计数:" << consecutiveErrors;
+                        qDebug() << "缓冲区大小:" << dataBuffer.size() << "字节";
+                        qDebug() << "串口连接状态:" << (SerialPortManager::instance().isConnected() ? "已连接" : "未连接");
+                        qDebug() << "可用数据字节数:" << SerialPortManager::instance().bytesAvailable();
+                        qDebug() << "========================";
                     }
                 }
             }
@@ -315,35 +324,36 @@ void DataCollectionThread::run()
             dataBuffer = dataBuffer.right(1024); // 保留最后1KB
         }
 
-        // 减少CPU占用，但保持响应性
-        msleep(20);
+        // 进一步减少CPU占用，从20ms减少到5ms，提高响应性
+        msleep(5);
     }
 
     qDebug() << "数据采集线程结束 - 线程ID:" << QThread::currentThreadId();
 }
 
-// 处理数据缓冲区，查找并解析ECU→GS数据帧（17字节）
+// 处理数据缓冲区，查找并解析ECU→GS数据帧（17字节）- 性能优化版本
 int DataCollectionThread::processDataBuffer(QByteArray &buffer)
 {
     int framesProcessed = 0;
     const int frameSize = sizeof(ECUToGSFrame); // 17字节
 
-    qDebug() << "数据采集线程：处理数据缓冲区，当前缓冲区大小" << buffer.size() << "字节";
+    // 减少调试输出频率，仅在缓冲区较大时输出
+    static int debugCounter = 0;
+    bool shouldDebug = (++debugCounter % 50 == 0) || buffer.size() > 1000;
+
+    if (shouldDebug) {
+        qDebug() << "数据采集线程：处理数据缓冲区，当前缓冲区大小" << buffer.size() << "字节 - 线程ID:" << QThread::currentThreadId();
+    }
 
     while (buffer.size() >= frameSize) {
-        // 查找ECU→GS帧的同步字节（0x7F 0x7F）
-        int syncIndex = -1;
-        for (int i = 0; i <= buffer.size() - 2; i++) {
-            if (static_cast<quint8>(buffer[i]) == 0x7F && static_cast<quint8>(buffer[i + 1]) == 0x7F) {
-                syncIndex = i;
-                qDebug() << "数据采集线程：找到ECU同步字节，位置" << syncIndex;
-                break;
-            }
-        }
+        // 优化的同步字节查找：使用更高效的方法
+        int syncIndex = buffer.indexOf(QByteArray("\x7F\x7F", 2));
 
         if (syncIndex == -1) {
             // 没有找到同步字节，清空缓冲区
-            qDebug() << "数据采集线程：未找到ECU同步字节，清空缓冲区";
+            if (shouldDebug) {
+                qDebug() << "数据采集线程：未找到ECU同步字节，清空缓冲区";
+            }
             buffer.clear();
             break;
         }
@@ -351,12 +361,16 @@ int DataCollectionThread::processDataBuffer(QByteArray &buffer)
         // 移除同步字节之前的无效数据
         if (syncIndex > 0) {
             buffer = buffer.mid(syncIndex);
-            qDebug() << "数据采集线程：移除" << syncIndex << "字节无效数据，剩余" << buffer.size() << "字节";
+            if (shouldDebug) {
+                qDebug() << "数据采集线程：移除" << syncIndex << "字节无效数据，剩余" << buffer.size() << "字节";
+            }
         }
 
         // 检查是否有完整的ECU数据帧
         if (buffer.size() < frameSize) {
-            qDebug() << "数据采集线程：数据不足，需要" << frameSize << "字节，当前" << buffer.size() << "字节";
+            if (shouldDebug) {
+                qDebug() << "数据采集线程：数据不足，需要" << frameSize << "字节，当前" << buffer.size() << "字节";
+            }
             break;
         }
 
@@ -366,8 +380,6 @@ int DataCollectionThread::processDataBuffer(QByteArray &buffer)
 
         // 验证ECU数据帧
         if (validateECUFrame(ecuFrame)) {
-            qDebug() << "数据采集线程：ECU数据帧验证成功，开始解析";
-
             // 解析ECU数据帧为传感器数据
             SensorData sensorData = parseECUFrame(ecuFrame);
 
@@ -377,43 +389,56 @@ int DataCollectionThread::processDataBuffer(QByteArray &buffer)
 
             // 移除已处理的完整帧
             buffer = buffer.mid(frameSize);
-            qDebug() << "数据采集线程：成功处理ECU数据帧，剩余缓冲区" << buffer.size() << "字节";
         } else {
             // 帧验证失败，移除第一个字节继续查找
             buffer = buffer.mid(1);
-            qDebug() << "数据采集线程：ECU数据帧验证失败，移除1字节继续查找";
+            if (shouldDebug) {
+                qDebug() << "数据采集线程：ECU数据帧验证失败，移除1字节继续查找";
+            }
         }
     }
 
-    qDebug() << "数据采集线程：本次处理完成，共处理" << framesProcessed << "个有效帧";
+    if (shouldDebug || framesProcessed > 0) {
+        qDebug() << "数据采集线程：本次处理完成，共处理" << framesProcessed << "个有效帧 - 线程ID:" << QThread::currentThreadId();
+    }
     return framesProcessed;
 }
 
-// 计算校验和 - 使用数据之和的低8位（符合实际协议规范）
+// 计算校验和 - 使用数据之和的低8位（符合实际协议规范）- 性能优化版本
 quint8 DataCollectionThread::calculateChecksum(const quint8 *data, int length)
 {
     quint16 sum = 0;
     for (int i = 0; i < length; i++) {
         sum += data[i];
     }
-    qDebug() << "数据采集线程：计算校验和，数据长度" << length << "，和值" << sum << "，低8位" << (sum & 0xFF);
+    // 移除频繁的调试输出以提高性能
     return static_cast<quint8>(sum & 0xFF); // 返回低8位
 }
 
-// 验证ECU→GS数据帧（17字节）
+// 验证ECU→GS数据帧（17字节）- 性能优化版本
 bool DataCollectionThread::validateECUFrame(const ECUToGSFrame &frame)
 {
     // 验证同步字节
     if (frame.sync1 != 0x7F || frame.sync2 != 0x7F) {
-        qDebug() << "数据采集线程：同步字节验证失败，期望0x7F 0x7F，实际"
-                 << QString::number(frame.sync1, 16) << QString::number(frame.sync2, 16);
+        // 减少调试输出频率
+        static int syncErrorCount = 0;
+        if (++syncErrorCount % 100 == 0) {
+            qDebug() << "数据采集线程：同步字节验证失败，期望0x7F 0x7F，实际"
+                     << QString::number(frame.sync1, 16) << QString::number(frame.sync2, 16)
+                     << "（已发生" << syncErrorCount << "次）";
+        }
         return false;
     }
 
     // 验证结束标记
     if (frame.endMarker1 != 0x0D || frame.endMarker2 != 0x0A) {
-        qDebug() << "数据采集线程：结束标记验证失败，期望0x0D 0x0A，实际"
-                 << QString::number(frame.endMarker1, 16) << QString::number(frame.endMarker2, 16);
+        // 减少调试输出频率
+        static int endMarkerErrorCount = 0;
+        if (++endMarkerErrorCount % 100 == 0) {
+            qDebug() << "数据采集线程：结束标记验证失败，期望0x0D 0x0A，实际"
+                     << QString::number(frame.endMarker1, 16) << QString::number(frame.endMarker2, 16)
+                     << "（已发生" << endMarkerErrorCount << "次）";
+        }
         return false;
     }
 
@@ -423,16 +448,25 @@ bool DataCollectionThread::validateECUFrame(const ECUToGSFrame &frame)
     );
 
     if (calculatedChecksum != frame.checksum) {
-        qDebug() << "数据采集线程：校验和验证失败，期望" << QString::number(frame.checksum, 16)
-                 << "，计算得到" << QString::number(calculatedChecksum, 16);
+        // 减少调试输出频率
+        static int checksumErrorCount = 0;
+        if (++checksumErrorCount % 100 == 0) {
+            qDebug() << "数据采集线程：校验和验证失败，期望" << QString::number(frame.checksum, 16)
+                     << "，计算得到" << QString::number(calculatedChecksum, 16)
+                     << "（已发生" << checksumErrorCount << "次）";
+        }
         return false;
     }
 
-    qDebug() << "数据采集线程：ECU数据帧验证成功 - 线程ID:" << QThread::currentThreadId();
+    // 减少成功验证的调试输出频率
+    static int successCount = 0;
+    if (++successCount % 1000 == 0) {
+        qDebug() << "数据采集线程：ECU数据帧验证成功（已成功" << successCount << "次）- 线程ID:" << QThread::currentThreadId();
+    }
     return true;
 }
 
-// 解析ECU数据帧为传感器数据结构
+// 解析ECU数据帧为传感器数据结构 - 性能优化版本
 SensorData DataCollectionThread::parseECUFrame(const ECUToGSFrame &frame)
 {
     SensorData data;
@@ -459,9 +493,13 @@ SensorData DataCollectionThread::parseECUFrame(const ECUToGSFrame &frame)
     // 设置时间戳
     data.timestamp = QDateTime::currentMSecsSinceEpoch();
 
-    qDebug() << "数据采集线程：解析ECU数据帧完成 - 转速:" << data.engineRPM
-             << "RPM，节气门:" << data.throttlePos << "%，缸温:" << data.cylinderTemp
-             << "°C，排温:" << data.exhaustTemp << "°C";
+    // 减少调试输出频率以提高性能
+    static int parseCount = 0;
+    if (++parseCount % 500 == 0) {
+        qDebug() << "数据采集线程：解析ECU数据帧完成（已解析" << parseCount << "帧）- 转速:" << data.engineRPM
+                 << "RPM，节气门:" << data.throttlePos << "%，缸温:" << data.cylinderTemp
+                 << "°C，排温:" << data.exhaustTemp << "°C - 线程ID:" << QThread::currentThreadId();
+    }
 
     return data;
 }
@@ -473,6 +511,8 @@ MainWindow::MainWindow(QWidget *parent)
     , m_isCollecting(false)
     , m_dataThread(nullptr)
     , m_storageThread(nullptr)
+    , m_currentFlightCommand(CMD_STOP) // 初始状态为停机
+    , m_isReceivingData(false) // 初始化通信状态
 {
     ui->setupUi(this);
 
@@ -492,6 +532,8 @@ MainWindow::MainWindow(QWidget *parent)
             this, &MainWindow::onDataReceived, Qt::QueuedConnection);
     connect(m_dataThread, &DataCollectionThread::rawDataReceived,
             this, &MainWindow::onRawDataReceived, Qt::QueuedConnection);
+    connect(m_dataThread, &DataCollectionThread::communicationStatusChanged,
+            this, &MainWindow::onCommunicationStatusChanged, Qt::QueuedConnection);
 
     // 创建数据传输线程（GS→ECU指令发送）
     m_transmissionThread = new DataTransmissionThread(this);
@@ -499,6 +541,9 @@ MainWindow::MainWindow(QWidget *parent)
     connect(m_transmissionThread, &DataTransmissionThread::commandSent,
             this, [this](FlightCommand cmd) {
                 qDebug() << "地面控制站：指令发送确认 - " << QString::number(static_cast<int>(cmd), 16);
+                // 实时更新飞行状态指示灯，确保与实际发送的指令同步
+                activateFlightLED(cmd);
+                qDebug() << "地面控制站：飞行状态指示灯已同步更新为实际发送指令";
             }, Qt::QueuedConnection);
     connect(m_transmissionThread, &DataTransmissionThread::transmissionError,
             this, [this](const QString &error) {
@@ -771,6 +816,11 @@ void MainWindow::setupUI()
     // 调试信息
     qDebug() << "loraGC界面布局设置完成";
     qDebug() << "顶部控制区域高度范围:" << topControlWidget->minimumHeight() << "-" << topControlWidget->maximumHeight();
+    qDebug() << "GC状态指示灯功能优化完成:";
+    qDebug() << "  通信LED: 显示串口连接和ECU数据接收状态（红/黄/绿表示不同通信状态）";
+    qDebug() << "  飞行状态LED: 显示当前发送的飞行指令状态（常亮表示持续状态）";
+    qDebug() << "  指示灯逻辑: 移除闪烁和延迟恢复机制，实现状态保持逻辑";
+    qDebug() << "  与ECU一致性: 两端指示灯功能和显示逻辑完全一致";
 }
 
 void MainWindow::setupSerialPort()
@@ -952,8 +1002,8 @@ void MainWindow::onConnectButtonClicked()
             m_connectionStatus->setText("已连接");
             m_connectionStatus->setStyleSheet("color: green;");
 
-            // 设置数据采集线程的串口
-            m_dataThread->setSerialPort(m_serialPort);
+            // 设置串口管理器的串口对象
+            SerialPortManager::instance().setSerialPort(m_serialPort);
 
             // 更新通信状态指示灯
             updateCommStatusLED(true, false);
@@ -970,6 +1020,9 @@ void MainWindow::onConnectButtonClicked()
         m_connectButton->setText("连接");
         m_connectionStatus->setText("未连接");
         m_connectionStatus->setStyleSheet("color: red;");
+
+        // 清除串口管理器的串口对象
+        SerialPortManager::instance().setSerialPort(nullptr);
 
         // 更新通信状态指示灯
         updateCommStatusLED(false, false);
@@ -1013,8 +1066,8 @@ void MainWindow::onFlightCommandClicked()
     m_flightStatus->setText(QString("状态: %1指令已发送").arg(cmdName));
     addToHistory(QString("[%1] 发送%2指令").arg(QDateTime::currentDateTime().toString("hh:mm:ss")).arg(cmdName));
 
-    // 激活对应的状态指示灯
-    activateFlightLED(cmd);
+    // 注意：飞行状态指示灯将在DataTransmissionThread实际发送指令时通过commandSent信号更新
+    // 这确保指示灯状态与实际发送的指令完全同步，而不是基于按钮点击
 
     qDebug() << "地面控制站：发送飞行指令:" << cmdName << "(0x" << QString::number(static_cast<int>(cmd), 16).toUpper() << ")";
 }
@@ -1034,10 +1087,6 @@ void MainWindow::onDataCollectionToggled()
 
         // 清除所有图表数据，重新开始
         clearAllPlots();
-
-        // 设置串口给两个线程
-        m_dataThread->setSerialPort(m_serialPort);
-        m_transmissionThread->setSerialPort(m_serialPort);
 
         // 启动数据采集线程（ECU→GS数据接收）
         m_dataThread->startCollection();
@@ -1142,24 +1191,64 @@ void MainWindow::onDataReceived(const SensorData &data)
 
 void MainWindow::onRawDataReceived(const QByteArray &data)
 {
-    // 显示原始数据帧（十六进制格式）- 仅在调试模式下
+    // 增强的原始数据调试输出 - 包含详细的十六进制转储和分析
     QString hexData = data.toHex(' ').toUpper();
-    qDebug() << "UI线程接收原始数据:" << hexData << "- 线程ID:" << QThread::currentThreadId();
 
-    // 大幅减少原始数据显示频率，避免界面卡顿
+    // 详细的数据分析和调试输出
+    static int totalBytesReceived = 0;
+    static QElapsedTimer dataRateTimer;
+    if (!dataRateTimer.isValid()) {
+        dataRateTimer.start();
+    }
+
+    totalBytesReceived += data.size();
+
+    // 每100个数据包输出一次详细调试信息
     static int rawUpdateCounter = 0;
-    if (++rawUpdateCounter >= 50) { // 从20改为50
+    if (++rawUpdateCounter >= 100) {
         rawUpdateCounter = 0;
+
+        // 计算数据接收速率
+        double dataRate = (totalBytesReceived * 1000.0) / dataRateTimer.elapsed();
+
+        qDebug() << "=== 原始数据调试报告 ===";
+        qDebug() << "UI线程接收原始数据包 #" << (rawUpdateCounter + 1);
+        qDebug() << "当前数据包大小:" << data.size() << "字节";
+        qDebug() << "累计接收字节数:" << totalBytesReceived;
+        qDebug() << "数据接收速率:" << QString::number(dataRate, 'f', 2) << "字节/秒";
+        qDebug() << "主线程ID:" << QThread::currentThreadId();
+        qDebug() << "十六进制数据:" << hexData;
+
+        // 数据包结构分析（如果是完整的ECU帧）
+        if (data.size() >= 17) {
+            qDebug() << "数据包结构分析:";
+            qDebug() << "  同步字节: 0x" << QString::number(static_cast<quint8>(data[0]), 16).toUpper()
+                     << " 0x" << QString::number(static_cast<quint8>(data[1]), 16).toUpper();
+            qDebug() << "  数据长度: " << data.size() << "字节";
+            qDebug() << "  结束标记: 0x" << QString::number(static_cast<quint8>(data[data.size()-2]), 16).toUpper()
+                     << " 0x" << QString::number(static_cast<quint8>(data[data.size()-1]), 16).toUpper();
+        }
+        qDebug() << "========================";
+
         // 异步更新历史显示
-        QTimer::singleShot(0, [this, hexData]() {
-            addToHistory(QString("[%1] 原始数据: %2").arg(QDateTime::currentDateTime().toString("hh:mm:ss")).arg(hexData));
+        int totalBytesReceivedCopy = totalBytesReceived; // 创建副本用于lambda捕获
+        QTimer::singleShot(0, [this, hexData, dataRate, totalBytesReceivedCopy]() {
+            addToHistory(QString("[%1] 原始数据: %2 (速率: %3 B/s, 累计: %4 B)")
+                        .arg(QDateTime::currentDateTime().toString("hh:mm:ss"))
+                        .arg(hexData.left(50) + (hexData.length() > 50 ? "..." : ""))
+                        .arg(QString::number(dataRate, 'f', 1))
+                        .arg(totalBytesReceivedCopy));
         });
+
+        // 重置计数器
+        totalBytesReceived = 0;
+        dataRateTimer.restart();
     }
 }
 
 void MainWindow::updatePlots()
 {
-    // 使用互斥锁保护数据访问，创建数据副本避免长时间锁定
+    // 使用互斥锁保护数据访问，创建数据副本避免长时间锁定 - 性能优化版本
     QVector<double> timeDataCopy, rpmDataCopy, throttleDataCopy;
     QVector<double> cylinderTempDataCopy, exhaustTempDataCopy, rotorTempDataCopy, intakeTempDataCopy;
     QVector<double> fuelPressureDataCopy, intakePressureDataCopy;
@@ -1186,7 +1275,12 @@ void MainWindow::updatePlots()
         intakePressureDataCopy = m_intakePressureData;
     }
 
-    qDebug() << "更新图表 - 数据点数:" << timeDataCopy.size() << "线程ID:" << QThread::currentThreadId();
+    // 减少调试输出频率
+    static int plotUpdateCount = 0;
+    if (++plotUpdateCount % 50 == 0) {
+        qDebug() << "更新图表（第" << plotUpdateCount << "次）- 数据点数:" << timeDataCopy.size()
+                 << "线程ID:" << QThread::currentThreadId();
+    }
 
     double timeRange = 30.0; // 显示最近30秒
     double currentTime = timeDataCopy.last();
@@ -1212,7 +1306,7 @@ void MainWindow::updatePlots()
     m_pressurePlot->xAxis->setRange(currentTime - timeRange, currentTime);
     m_pressurePlot->yAxis->rescale();
 
-    // 统一重绘所有图表
+    // 统一重绘所有图表 - 使用队列重绘以避免阻塞
     m_rpmPlot->replot(QCustomPlot::rpQueuedReplot);
     m_throttlePlot->replot(QCustomPlot::rpQueuedReplot);
     m_temperaturePlot->replot(QCustomPlot::rpQueuedReplot);
@@ -1221,7 +1315,7 @@ void MainWindow::updatePlots()
 // 发送飞行指令到ECU（使用线程安全的DataTransmissionThread）
 void MainWindow::sendFlightCommand(FlightCommand cmd)
 {
-    if (!m_serialPort || !m_serialPort->isOpen()) {
+    if (!SerialPortManager::instance().isConnected()) {
         qDebug() << "地面控制站：错误，串口未连接，无法发送指令";
         addToHistory("错误: 串口未连接，无法发送指令");
         return;
@@ -1256,6 +1350,21 @@ void MainWindow::onRecordingError(const QString &error)
 {
     qDebug() << "数据记录错误:" << error;
     addToHistory(QString("数据记录错误: %1").arg(error));
+}
+
+// 新增：通信状态变化槽函数
+void MainWindow::onCommunicationStatusChanged(bool receiving)
+{
+    m_isReceivingData = receiving;
+
+    if (receiving) {
+        m_lastDataReceivedTimer.restart();
+        updateCommStatusLED(true, true);
+        qDebug() << "地面控制站：开始接收数据，通信状态更新为绿色 - 主线程ID:" << QThread::currentThreadId();
+    } else {
+        updateCommStatusLED(SerialPortManager::instance().isConnected(), false);
+        qDebug() << "地面控制站：停止接收数据，通信状态更新 - 主线程ID:" << QThread::currentThreadId();
+    }
 }
 
 // 清除所有图表数据的函数
@@ -1293,78 +1402,107 @@ void MainWindow::clearAllPlots()
     qDebug() << "所有图表数据已清除并重绘";
 }
 
-// 线程健康监控函数
+// 线程健康监控函数 - 性能优化版本
 void MainWindow::monitorThreadHealth()
 {
+    static int monitorCount = 0;
+    static QElapsedTimer lastWarningTime;
+
+    // 减少监控频率，避免对主线程造成负担
+    if (++monitorCount % 24 != 0) { // 从每次都检查改为每2分钟检查一次
+        return;
+    }
+
     QStringList threadStatus;
+    QStringList warnings;
 
-    // 检查数据采集线程状态
+    // 快速检查数据采集线程状态
     if (m_dataThread) {
-        QString status = QString("数据采集线程: %1").arg(m_dataThread->isRunning() ? "运行中" : "已停止");
-        threadStatus << status;
+        bool isRunning = m_dataThread->isRunning();
+        threadStatus << QString("数据采集线程: %1").arg(isRunning ? "运行中" : "已停止");
 
-        if (m_isCollecting && !m_dataThread->isRunning()) {
-            qDebug() << "警告：数据采集应该运行但线程已停止";
-            addToHistory("警告：数据采集线程异常停止");
+        if (m_isCollecting && !isRunning) {
+            warnings << "数据采集线程异常停止";
         }
     }
 
-    // 检查数据传输线程状态
+    // 快速检查数据传输线程状态
     if (m_transmissionThread) {
-        QString status = QString("数据传输线程: %1").arg(m_transmissionThread->isRunning() ? "运行中" : "已停止");
-        threadStatus << status;
+        bool isRunning = m_transmissionThread->isRunning();
+        threadStatus << QString("数据传输线程: %1").arg(isRunning ? "运行中" : "已停止");
 
-        if (m_isCollecting && !m_transmissionThread->isRunning()) {
-            qDebug() << "警告：数据传输应该运行但线程已停止";
-            addToHistory("警告：数据传输线程异常停止");
+        if (m_isCollecting && !isRunning) {
+            warnings << "数据传输线程异常停止";
         }
     }
 
-    // 检查数据存储线程状态
+    // 快速检查数据存储线程状态
     if (m_storageThread) {
-        QString status = QString("数据存储线程: %1").arg(m_storageThread->isRunning() ? "运行中" : "已停止");
-        threadStatus << status;
+        bool isRunning = m_storageThread->isRunning();
+        threadStatus << QString("数据存储线程: %1").arg(isRunning ? "运行中" : "已停止");
 
-        if (m_isCollecting && !m_storageThread->isRunning()) {
-            qDebug() << "警告：数据存储应该运行但线程已停止";
-            addToHistory("警告：数据存储线程异常停止");
+        if (m_isCollecting && !isRunning) {
+            warnings << "数据存储线程异常停止";
         }
     }
 
-    // 检查内存使用情况
+    // 快速检查内存使用情况（减少锁定时间）
+    int totalDataPoints = 0;
     {
         QMutexLocker locker(&m_dataBufferMutex);
-        int totalDataPoints = m_timeData.size();
-        if (totalDataPoints > 1500) { // 超过正常限制
-            qDebug() << "警告：数据缓冲区过大，当前数据点数:" << totalDataPoints;
-        }
+        totalDataPoints = m_timeData.size();
     }
 
-    // 每分钟输出一次详细状态
-    static int monitorCount = 0;
-    if (++monitorCount >= 12) { // 5秒 * 12 = 60秒
-        monitorCount = 0;
-        qDebug() << "线程健康监控报告:" << threadStatus.join(", ");
-        qDebug() << "主线程ID:" << QThread::currentThreadId();
+    if (totalDataPoints > 1500) { // 超过正常限制
+        warnings << QString("数据缓冲区过大：%1个数据点").arg(totalDataPoints);
+    }
+
+    // 输出监控报告（减少输出频率）
+    qDebug() << "线程健康监控报告:" << threadStatus.join(", ")
+             << "主线程ID:" << QThread::currentThreadId();
+
+    // 处理警告信息（避免频繁警告）
+    if (!warnings.isEmpty()) {
+        if (!lastWarningTime.isValid() || lastWarningTime.elapsed() > 30000) { // 30秒内不重复警告
+            for (const QString &warning : warnings) {
+                qDebug() << "警告：" << warning;
+                // 异步添加到历史记录，避免阻塞
+                QTimer::singleShot(0, [this, warning]() {
+                    addToHistory(QString("警告: %1").arg(warning));
+                });
+            }
+            lastWarningTime.restart();
+        }
     }
 }
 
 void MainWindow::addToHistory(const QString &message)
 {
+    // 性能优化版本：减少UI阻塞操作
+
     // 添加消息到历史显示
     m_dataHistory->append(message);
 
-    // 限制历史记录行数，避免内存占用过多
-    QTextDocument *doc = m_dataHistory->document();
-    if (doc->blockCount() > 1000) {
-        QTextCursor cursor = m_dataHistory->textCursor();
-        cursor.movePosition(QTextCursor::Start);
-        cursor.movePosition(QTextCursor::Down, QTextCursor::KeepAnchor, 100);
-        cursor.removeSelectedText();
+    // 优化的历史记录管理：减少频繁的文档操作
+    static int messageCount = 0;
+    if (++messageCount % 50 == 0) { // 每50条消息检查一次
+        QTextDocument *doc = m_dataHistory->document();
+        if (doc->blockCount() > 1000) {
+            // 使用更高效的方式清理历史记录
+            QTextCursor cursor = m_dataHistory->textCursor();
+            cursor.movePosition(QTextCursor::Start);
+            cursor.movePosition(QTextCursor::Down, QTextCursor::KeepAnchor, 200); // 一次删除更多行
+            cursor.removeSelectedText();
+
+            qDebug() << "历史记录清理：删除了200行旧记录，当前行数:" << doc->blockCount();
+        }
     }
 
-    // 自动滚动到底部
-    m_dataHistory->moveCursor(QTextCursor::End);
+    // 减少自动滚动频率，避免频繁UI更新
+    static int scrollCount = 0;
+    if (++scrollCount % 10 == 0) { // 每10条消息滚动一次
+        m_dataHistory->moveCursor(QTextCursor::End);
+    }
 }
 
 void MainWindow::setLEDStatus(QLabel *led, bool active)
@@ -1395,31 +1533,48 @@ void MainWindow::setLEDStatus(QLabel *led, bool active)
     led->setStyleSheet(active ? ledStyleActive : ledStyleInactive);
 }
 
-// 激活飞行状态指示灯（使用新的指令编码）
+// 激活飞行状态指示灯（重新设计：实现状态保持逻辑）
 void MainWindow::activateFlightLED(FlightCommand cmd)
 {
+    // 首先关闭所有飞行状态指示灯
+    setLEDStatus(m_takeoffLED, false);
+    setLEDStatus(m_landLED, false);
+    setLEDStatus(m_hoverLED, false);
+    setLEDStatus(m_returnLED, false);
+
+    // 停止所有飞行状态LED定时器（移除延迟恢复机制）
+    m_takeoffLEDTimer->stop();
+    m_landLEDTimer->stop();
+    m_hoverLEDTimer->stop();
+    m_returnLEDTimer->stop();
+
+    // 更新当前飞行状态
+    m_currentFlightCommand = cmd;
+
+    // 根据新指令激活对应的状态指示灯（持续点亮）
     switch (cmd) {
         case CMD_START:         // 0x04 - 启动
             setLEDStatus(m_takeoffLED, true);
-            m_takeoffLEDTimer->start(3000); // 3秒后恢复
-            qDebug() << "地面控制站：启动指示灯激活";
+            qDebug() << "地面控制站：启动指示灯激活并保持常亮状态";
             break;
         case CMD_STOP:          // 0x00 - 停机
             setLEDStatus(m_landLED, true);
-            m_landLEDTimer->start(3000);
-            qDebug() << "地面控制站：停机指示灯激活";
+            qDebug() << "地面控制站：停机指示灯激活并保持常亮状态";
             break;
         case CMD_IDLE:          // 0x05 - 怠速
             setLEDStatus(m_hoverLED, true);
-            m_hoverLEDTimer->start(3000);
-            qDebug() << "地面控制站：怠速指示灯激活";
+            qDebug() << "地面控制站：怠速指示灯激活并保持常亮状态";
             break;
         case CMD_FLIGHT:        // 0x08 - 飞行油门控制
             setLEDStatus(m_returnLED, true);
-            m_returnLEDTimer->start(3000);
-            qDebug() << "地面控制站：飞行指示灯激活";
+            qDebug() << "地面控制站：飞行指示灯激活并保持常亮状态";
+            break;
+        default:
+            qDebug() << "地面控制站：未知飞行指令，所有状态指示灯关闭";
             break;
     }
+
+    qDebug() << "地面控制站：飞行状态切换完成，当前状态:" << QString::number(static_cast<int>(cmd), 16).toUpper();
 }
 
 void MainWindow::updateCommStatusLED(bool connected, bool receiving)
@@ -1467,36 +1622,37 @@ void MainWindow::updateCommStatusLED(bool connected, bool receiving)
     }
 }
 
-// LED定时器槽函数（更新为新的指令名称）
+// LED定时器槽函数（已废弃：改为状态保持逻辑，不再自动恢复）
 void MainWindow::onTakeoffLEDTimeout()
 {
-    setLEDStatus(m_takeoffLED, false);
-    qDebug() << "地面控制站：启动指示灯恢复";
+    // 不再自动关闭指示灯，状态由新指令切换时控制
+    qDebug() << "地面控制站：启动指示灯定时器触发（已废弃，状态保持模式）";
 }
 
 void MainWindow::onLandLEDTimeout()
 {
-    setLEDStatus(m_landLED, false);
-    qDebug() << "地面控制站：停机指示灯恢复";
+    // 不再自动关闭指示灯，状态由新指令切换时控制
+    qDebug() << "地面控制站：停机指示灯定时器触发（已废弃，状态保持模式）";
 }
 
 void MainWindow::onHoverLEDTimeout()
 {
-    setLEDStatus(m_hoverLED, false);
-    qDebug() << "地面控制站：怠速指示灯恢复";
+    // 不再自动关闭指示灯，状态由新指令切换时控制
+    qDebug() << "地面控制站：怠速指示灯定时器触发（已废弃，状态保持模式）";
 }
 
 void MainWindow::onReturnLEDTimeout()
 {
-    setLEDStatus(m_returnLED, false);
-    qDebug() << "地面控制站：飞行指示灯恢复";
+    // 不再自动关闭指示灯，状态由新指令切换时控制
+    qDebug() << "地面控制站：飞行指示灯定时器触发（已废弃，状态保持模式）";
 }
 
 // DataTransmissionThread 实现 - 专门处理GS→ECU指令发送
 DataTransmissionThread::DataTransmissionThread(QObject *parent)
-    : QThread(parent), m_serialPort(nullptr), m_running(0)
+    : QThread(parent), m_running(0), m_totalCommandsSent(0)
 {
     qDebug() << "数据传输线程对象创建 - 主线程ID:" << QThread::currentThreadId();
+    m_performanceTimer.start();
 }
 
 DataTransmissionThread::~DataTransmissionThread()
@@ -1506,20 +1662,15 @@ DataTransmissionThread::~DataTransmissionThread()
     qDebug() << "数据传输线程对象销毁完成";
 }
 
-void DataTransmissionThread::setSerialPort(QSerialPort *port)
-{
-    QMutexLocker locker(&m_serialMutex);
-    m_serialPort = port;
-    qDebug() << "数据传输线程：设置串口对象" << (port ? "成功" : "为空") << " - 使用线程安全互斥锁";
-}
+
 
 void DataTransmissionThread::startTransmission()
 {
-    if (m_running.loadAcquire() == 0 && m_serialPort) {
+    if (m_running.loadAcquire() == 0) {
         m_running.storeRelease(1);
         if (!isRunning()) {
             start();
-            qDebug() << "数据传输线程：启动线程 - 使用原子操作确保线程安全";
+            qDebug() << "数据传输线程：启动线程 - 使用原子操作确保线程安全 - 线程ID:" << QThread::currentThreadId();
         } else {
             qDebug() << "数据传输线程：线程已在运行";
         }
@@ -1549,13 +1700,19 @@ void DataTransmissionThread::stopTransmission()
     }
 }
 
-// 线程安全的指令发送接口
+// 线程安全的指令发送接口 - 性能优化版本
 void DataTransmissionThread::sendCommand(FlightCommand cmd)
 {
     QMutexLocker locker(&m_commandMutex);
     m_commandQueue.enqueue(cmd);
     m_commandAvailable.wakeOne(); // 唤醒发送线程
-    qDebug() << "数据传输线程：指令已加入队列 - " << QString::number(static_cast<int>(cmd), 16);
+
+    // 减少调试输出频率
+    static int commandCount = 0;
+    if (++commandCount % 10 == 0 || cmd != CMD_STOP) { // 非停机指令总是输出
+        qDebug() << "数据传输线程：指令已加入队列 - " << QString::number(static_cast<int>(cmd), 16)
+                 << "（队列中第" << commandCount << "个指令）";
+    }
 }
 
 void DataTransmissionThread::run()
@@ -1570,47 +1727,76 @@ void DataTransmissionThread::run()
     FlightCommand lastCommand = CMD_STOP; // 默认停机指令
 
     while (m_running.loadAcquire() != 0) {
-        // 检查是否有新指令
+        // 检查是否有新指令（优化版本）
         {
             QMutexLocker locker(&m_commandMutex);
             if (!m_commandQueue.isEmpty()) {
-                lastCommand = m_commandQueue.dequeue();
-                qDebug() << "数据传输线程：从队列取出指令 - " << QString::number(static_cast<int>(lastCommand), 16);
+                FlightCommand newCommand = m_commandQueue.dequeue();
+                if (newCommand != lastCommand) { // 只在指令变化时输出调试信息
+                    qDebug() << "数据传输线程：从队列取出新指令 - " << QString::number(static_cast<int>(newCommand), 16)
+                             << "（上一指令：" << QString::number(static_cast<int>(lastCommand), 16) << "）";
+                }
+                lastCommand = newCommand;
             }
         }
 
         // 检查是否到了发送时间
         if (sendTimer.elapsed() >= sendInterval) {
-            // 检查串口状态
-            QSerialPort *currentPort = nullptr;
-            {
-                QMutexLocker locker(&m_serialMutex);
-                currentPort = m_serialPort;
-            }
-
-            if (currentPort && currentPort->isOpen()) {
+            // 使用串口管理器检查连接状态并发送数据
+            if (SerialPortManager::instance().isConnected()) {
                 // 构建并发送GS→ECU指令帧
                 GSToECUFrame frame = buildGSFrame(lastCommand);
 
                 QByteArray data(reinterpret_cast<const char*>(&frame), sizeof(GSToECUFrame));
-                qint64 bytesWritten = currentPort->write(data);
+                qint64 bytesWritten = SerialPortManager::instance().writeData(data);
 
                 if (bytesWritten == data.size()) {
                     emit commandSent(lastCommand);
-                    qDebug() << "数据传输线程：成功发送指令帧 - " << QString::number(static_cast<int>(lastCommand), 16);
+                    m_totalCommandsSent.fetchAndAddRelaxed(1);
+
+                    // 减少成功发送的调试输出频率
+                    static int sendCount = 0;
+                    if (++sendCount % 50 == 0) { // 每50次发送输出一次
+                        qDebug() << "数据传输线程：成功发送指令帧（已发送" << sendCount << "次）- 当前指令:"
+                                 << QString::number(static_cast<int>(lastCommand), 16) << " - 线程ID:" << QThread::currentThreadId();
+                    }
                 } else {
                     emit transmissionError(QString("指令发送失败，期望%1字节，实际%2字节").arg(data.size()).arg(bytesWritten));
                 }
             }
 
             sendTimer.restart(); // 重置计时器
+
+            // 增强的性能统计和线程健康监控
+            if (m_performanceTimer.elapsed() >= 10000) {
+                int totalCommands = m_totalCommandsSent.loadAcquire();
+                double commandRate = (totalCommands * 1000.0) / m_performanceTimer.elapsed();
+
+                qDebug() << "=== 数据传输线程性能报告 ===";
+                qDebug() << "线程ID:" << QThread::currentThreadId();
+                qDebug() << "运行时间:" << m_performanceTimer.elapsed() << "毫秒";
+                qDebug() << "发送指令数:" << totalCommands << "条";
+                qDebug() << "指令发送速率:" << QString::number(commandRate, 'f', 2) << "指令/秒";
+                qDebug() << "当前指令:" << QString::number(static_cast<int>(lastCommand), 16).toUpper();
+                qDebug() << "指令队列大小:" << m_commandQueue.size() << "条";
+                qDebug() << "串口连接状态:" << (SerialPortManager::instance().isConnected() ? "已连接" : "未连接");
+                qDebug() << "发送间隔:" << sendInterval << "毫秒";
+                qDebug() << "距离下次发送:" << (sendInterval - sendTimer.elapsed()) << "毫秒";
+                qDebug() << "========================";
+
+                m_performanceTimer.restart();
+                m_totalCommandsSent.storeRelease(0);
+            }
         }
 
-        // 等待新指令或超时（最多等待100ms）
+        // 优化的等待机制：动态调整等待时间
         {
             QMutexLocker locker(&m_commandMutex);
             if (m_commandQueue.isEmpty() && m_running.loadAcquire() != 0) {
-                m_commandAvailable.wait(&m_commandMutex, 100);
+                // 根据发送间隔动态调整等待时间，避免不必要的唤醒
+                qint64 timeUntilNextSend = sendInterval - sendTimer.elapsed();
+                int waitTime = qMin(static_cast<int>(qMax(timeUntilNextSend, 10LL)), 100);
+                m_commandAvailable.wait(&m_commandMutex, waitTime);
             }
         }
     }
@@ -1628,7 +1814,7 @@ quint8 DataTransmissionThread::calculateChecksum(const quint8 *data, int length)
     return static_cast<quint8>(sum & 0xFF);
 }
 
-// 构建GS→ECU指令帧（6字节）
+// 构建GS→ECU指令帧（6字节）- 性能优化版本
 GSToECUFrame DataTransmissionThread::buildGSFrame(FlightCommand cmd)
 {
     GSToECUFrame frame;
@@ -1647,8 +1833,14 @@ GSToECUFrame DataTransmissionThread::buildGSFrame(FlightCommand cmd)
     // 计算校验和（0~2字节的和）
     frame.checksum = calculateChecksum(reinterpret_cast<const quint8*>(&frame), 3);
 
-    qDebug() << "数据传输线程：构建GS指令帧完成 - 指令:" << QString::number(static_cast<int>(cmd), 16)
-             << "，校验和:" << QString::number(frame.checksum, 16);
+    // 减少调试输出频率
+    static int frameCount = 0;
+    static FlightCommand lastCmd = static_cast<FlightCommand>(0xFF); // 初始化为无效值
+    if (++frameCount % 100 == 0 || cmd != lastCmd) {
+        qDebug() << "数据传输线程：构建GS指令帧完成（已构建" << frameCount << "帧）- 指令:"
+                 << QString::number(static_cast<int>(cmd), 16) << "，校验和:" << QString::number(frame.checksum, 16);
+        lastCmd = cmd;
+    }
 
     return frame;
 }

@@ -118,10 +118,47 @@ private:
     SensorData m_currentSensorData;
 
     quint8 calculateChecksum(const quint8 *data, int length);
-    void sendSensorData();
-    void processReceivedData();
+    void sendSensorData(); // 发送ECU→GS数据帧
     ECUToGSFrame buildECUFrame(const SensorData &data); // 构建ECU→GS数据帧
+};
+
+// 数据接收线程类 - 专门处理GS→ECU指令接收，实现真正的全双工通信
+class DataReceiveThread : public QThread {
+    Q_OBJECT
+
+public:
+    explicit DataReceiveThread(QObject *parent = nullptr);
+    ~DataReceiveThread();
+    void setSerialPort(QSerialPort *port);
+    void startReceiving();
+    void stopReceiving();
+
+    // 性能统计获取函数
+    int getTotalBytesReceived() const { return m_totalBytesReceived.loadAcquire(); }
+    int getTotalFramesReceived() const { return m_totalFramesReceived.loadAcquire(); }
+    int getTotalFrameErrors() const { return m_totalFrameErrors.loadAcquire(); }
+
+protected:
+    void run() override;
+
+signals:
+    void commandReceived(FlightCommand cmd);
+    void receiveError(const QString &error);
+
+private:
+    QSerialPort *m_serialPort;
+    QAtomicInt m_running; // 使用原子操作确保线程安全
+    QMutex m_serialMutex; // 串口访问互斥锁
+    QByteArray m_receiveBuffer; // 接收数据缓冲区
+
+    // 性能统计变量
+    QAtomicInt m_totalBytesReceived; // 总接收字节数
+    QAtomicInt m_totalFramesReceived; // 总接收帧数
+    QAtomicInt m_totalFrameErrors; // 总帧错误数
+
+    quint8 calculateChecksum(const quint8 *data, int length);
     bool parseGSFrame(const QByteArray &data, FlightCommand &cmd); // 解析GS→ECU指令帧
+    void processReceiveBuffer(); // 处理接收缓冲区中的完整帧
 };
 
 QT_BEGIN_NAMESPACE
@@ -153,7 +190,7 @@ private slots:
     void onLandLEDTimeout();
     void onHoverLEDTimeout();
     void onReturnLEDTimeout();
-    void onTransmissionBlink();
+    // onTransmissionBlink函数已移除 - 不再使用传输闪烁功能
 
 private:
     Ui::MainWindow *ui;
@@ -228,14 +265,18 @@ private:
     QCustomPlot *m_temperaturePlot;
     QCustomPlot *m_pressurePlot;
 
-    // 数据处理
-    DataTransmissionThread *m_dataThread;
+    // 数据处理 - 多线程架构实现全双工通信
+    DataTransmissionThread *m_dataThread; // 数据发送线程（ECU→GS）
+    DataReceiveThread *m_receiveThread; // 数据接收线程（GS→ECU）
     QTimer *m_dataUpdateTimer;
     QTimer *m_plotUpdateTimer;
     QTimer *m_threadMonitorTimer; // 线程健康监控定时器
 
     // 当前传感器数据
     SensorData m_currentData;
+
+    // 当前飞行状态 - 用于状态指示灯持续显示
+    FlightCommand m_currentFlightCommand;
 
     // 自动模式波形生成
     double m_waveformTime;
@@ -267,7 +308,7 @@ private:
     double generateWaveformValue(double time, double frequency, int amplitude, int offset, WaveformType type);
     void setLEDStatus(QLabel *led, bool active);
     void activateFlightLED(FlightCommand cmd);
-    void updateTransmissionLED(bool transmitting);
+    void updateCommStatusLED(bool connected, bool receiving);
     void clearAllPlots(); // 清除所有图表数据的新函数
     void monitorThreadHealth(); // 监控线程健康状态的新函数
 };

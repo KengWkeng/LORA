@@ -1,6 +1,7 @@
 C:/Users/80911/Documents/QT/LORA/loraGC/build/Desktop_Qt_6_8_1_MSVC2022_64bit-Release/loraGC_autogen/include/mainwindow.moc: C:/Users/80911/Documents/QT/LORA/loraGC/mainwindow.cpp \
   C:/Users/80911/Documents/QT/LORA/loraGC/mainwindow.h \
   C:/Users/80911/Documents/QT/LORA/loraGC/qcustomplot.h \
+  D:/Qt/6.8.1/msvc2022_64/include/QtCore/QAtomicInt \
   D:/Qt/6.8.1/msvc2022_64/include/QtCore/QCache \
   D:/Qt/6.8.1/msvc2022_64/include/QtCore/QDateTime \
   D:/Qt/6.8.1/msvc2022_64/include/QtCore/QDeadlineTimer \
@@ -16,9 +17,11 @@ C:/Users/80911/Documents/QT/LORA/loraGC/build/Desktop_Qt_6_8_1_MSVC2022_64bit-Re
   D:/Qt/6.8.1/msvc2022_64/include/QtCore/QMetaType \
   D:/Qt/6.8.1/msvc2022_64/include/QtCore/QMultiMap \
   D:/Qt/6.8.1/msvc2022_64/include/QtCore/QMutex \
+  D:/Qt/6.8.1/msvc2022_64/include/QtCore/QMutexLocker \
   D:/Qt/6.8.1/msvc2022_64/include/QtCore/QObject \
   D:/Qt/6.8.1/msvc2022_64/include/QtCore/QPointF \
   D:/Qt/6.8.1/msvc2022_64/include/QtCore/QPointer \
+  D:/Qt/6.8.1/msvc2022_64/include/QtCore/QQueue \
   D:/Qt/6.8.1/msvc2022_64/include/QtCore/QRect \
   D:/Qt/6.8.1/msvc2022_64/include/QtCore/QScopedPointer \
   D:/Qt/6.8.1/msvc2022_64/include/QtCore/QSharedPointer \
@@ -33,6 +36,7 @@ C:/Users/80911/Documents/QT/LORA/loraGC/build/Desktop_Qt_6_8_1_MSVC2022_64bit-Re
   D:/Qt/6.8.1/msvc2022_64/include/QtCore/QTimer \
   D:/Qt/6.8.1/msvc2022_64/include/QtCore/QVariant \
   D:/Qt/6.8.1/msvc2022_64/include/QtCore/QVector \
+  D:/Qt/6.8.1/msvc2022_64/include/QtCore/QWaitCondition \
   D:/Qt/6.8.1/msvc2022_64/include/QtCore/QtCore \
   D:/Qt/6.8.1/msvc2022_64/include/QtCore/QtCoreDepends \
   D:/Qt/6.8.1/msvc2022_64/include/QtCore/QtNumeric \
