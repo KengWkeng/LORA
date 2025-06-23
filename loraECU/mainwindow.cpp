@@ -482,6 +482,15 @@ MainWindow::MainWindow(QWidget *parent)
     connect(m_dataThread, &DataTransmissionThread::rawDataTransmitted,
             this, &MainWindow::onRawDataTransmitted, Qt::QueuedConnection);
 
+    // 连接数据发送信号，用于激活发送LED
+    connect(m_dataThread, &DataTransmissionThread::rawDataTransmitted,
+            this, [this](const QByteArray &data) {
+                // 激活发送LED，显示当前发送的飞行指令状态
+                activateSentFlightLED(m_currentData.currentCommand);
+                // 更新发送指令记录
+                updateCommandRecord(m_currentData.currentCommand, false);
+            }, Qt::QueuedConnection);
+
     // 创建数据接收线程（GS→ECU指令接收）
     m_receiveThread = new DataReceiveThread(this);
     // 使用队列连接确保跨线程安全
@@ -507,10 +516,12 @@ MainWindow::MainWindow(QWidget *parent)
     connect(m_threadMonitorTimer, &QTimer::timeout, this, &MainWindow::monitorThreadHealth);
     m_threadMonitorTimer->setInterval(5000); // 每5秒检查一次线程健康状态
 
-    // 启动数据更新定时器
-    m_dataUpdateTimer->start();
+    // 启动绘图更新定时器和线程监控定时器
+    // 注意：数据更新定时器只在开始传输时启动，不在初始化时启动
     m_plotUpdateTimer->start();
     m_threadMonitorTimer->start();
+
+    qDebug() << "ECU模拟器：计时器初始化完成，数据更新定时器将在开始传输时启动";
 
     // 设置窗口为全屏模式
     showMaximized();
@@ -521,20 +532,30 @@ MainWindow::MainWindow(QWidget *parent)
 
 MainWindow::~MainWindow()
 {
-    qDebug() << "开始关闭ECU模拟器...";
+    qDebug() << "开始关闭ECU模拟器，进行线程安全清理...";
 
-    // 停止数据传输线程
+    // 停止数据传输线程 - 增强版本
     if (m_dataThread) {
         qDebug() << "停止数据传输线程...";
         m_dataThread->stopTransmission();
-        // 不在这里删除，让Qt的父子关系处理
+        // 等待线程结束，但设置超时避免无限等待
+        if (!m_dataThread->wait(3000)) {
+            qDebug() << "警告：数据传输线程未能在3秒内正常结束";
+            m_dataThread->terminate();
+            m_dataThread->wait(1000);
+        }
     }
 
-    // 停止数据接收线程
+    // 停止数据接收线程 - 增强版本
     if (m_receiveThread) {
         qDebug() << "停止数据接收线程...";
         m_receiveThread->stopReceiving();
-        // 不在这里删除，让Qt的父子关系处理
+        // 等待线程结束，但设置超时避免无限等待
+        if (!m_receiveThread->wait(3000)) {
+            qDebug() << "警告：数据接收线程未能在3秒内正常结束";
+            m_receiveThread->terminate();
+            m_receiveThread->wait(1000);
+        }
     }
 
     // 关闭串口
@@ -544,7 +565,7 @@ MainWindow::~MainWindow()
     }
 
     delete ui;
-    qDebug() << "ECU模拟器已关闭";
+    qDebug() << "ECU模拟器已安全关闭，所有线程已停止";
 }
 void MainWindow::setupUI()
 {
@@ -555,10 +576,10 @@ void MainWindow::setupUI()
     // 主布局
     QVBoxLayout *mainLayout = new QVBoxLayout(centralWidget);
 
-    // 顶部控制区域 - 修复布局，适应更大的串口配置面板
+    // 顶部控制区域 - 修复布局，适应更多的LED组件和指令记录
     QWidget *topControlWidget = new QWidget(this);
-    topControlWidget->setMinimumHeight(280); // 增加最小高度以适应更大的串口配置面板
-    topControlWidget->setMaximumHeight(320); // 增加最大高度
+    topControlWidget->setMinimumHeight(350); // 进一步增加最小高度以适应所有新增组件
+    topControlWidget->setMaximumHeight(400); // 进一步增加最大高度
     topControlWidget->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Fixed); // 固定高度策略
     QVBoxLayout *topControlLayout = new QVBoxLayout(topControlWidget);
     topControlLayout->setSpacing(8); // 增加间距
@@ -621,35 +642,83 @@ void MainWindow::setupUI()
 
     topControlLayout->addWidget(serialGroup);
 
-    // 飞行状态指示灯区域
-    QGroupBox *statusLEDGroup = new QGroupBox("状态指示", this);
-    statusLEDGroup->setMinimumHeight(60);
-    statusLEDGroup->setMaximumHeight(80);
-    QHBoxLayout *statusLEDLayout = new QHBoxLayout(statusLEDGroup);
-    statusLEDLayout->setSpacing(15);
-    statusLEDLayout->setContentsMargins(10, 10, 10, 10);
+    // 接收状态指示灯区域
+    QGroupBox *rxStatusLEDGroup = new QGroupBox("接收状态指示", this);
+    rxStatusLEDGroup->setMinimumHeight(60);
+    rxStatusLEDGroup->setMaximumHeight(80);
+    QHBoxLayout *rxStatusLEDLayout = new QHBoxLayout(rxStatusLEDGroup);
+    rxStatusLEDLayout->setSpacing(15);
+    rxStatusLEDLayout->setContentsMargins(10, 10, 10, 10);
 
-    // 创建状态指示灯
+    // 创建接收状态指示灯
     m_takeoffLED = new QLabel(this);
     m_landLED = new QLabel(this);
     m_hoverLED = new QLabel(this);
     m_returnLED = new QLabel(this);
     m_transmissionLED = new QLabel(this);
+    m_rxBlinkLED = new QLabel(this);
 
-    // 添加指示灯和标签（匹配新的飞行指令）
-    statusLEDLayout->addWidget(new QLabel("启动:", this));
-    statusLEDLayout->addWidget(m_takeoffLED);
-    statusLEDLayout->addWidget(new QLabel("停机:", this));
-    statusLEDLayout->addWidget(m_landLED);
-    statusLEDLayout->addWidget(new QLabel("怠速:", this));
-    statusLEDLayout->addWidget(m_hoverLED);
-    statusLEDLayout->addWidget(new QLabel("飞行:", this));
-    statusLEDLayout->addWidget(m_returnLED);
-    statusLEDLayout->addWidget(new QLabel("通信:", this));
-    statusLEDLayout->addWidget(m_transmissionLED);
-    statusLEDLayout->addStretch();
+    // 添加接收指示灯和标签
+    rxStatusLEDLayout->addWidget(new QLabel("接收-启动:", this));
+    rxStatusLEDLayout->addWidget(m_takeoffLED);
+    rxStatusLEDLayout->addWidget(new QLabel("停机:", this));
+    rxStatusLEDLayout->addWidget(m_landLED);
+    rxStatusLEDLayout->addWidget(new QLabel("怠速:", this));
+    rxStatusLEDLayout->addWidget(m_hoverLED);
+    rxStatusLEDLayout->addWidget(new QLabel("飞行:", this));
+    rxStatusLEDLayout->addWidget(m_returnLED);
+    rxStatusLEDLayout->addWidget(new QLabel("通信:", this));
+    rxStatusLEDLayout->addWidget(m_transmissionLED);
+    rxStatusLEDLayout->addWidget(new QLabel("接收闪烁:", this));
+    rxStatusLEDLayout->addWidget(m_rxBlinkLED);
+    rxStatusLEDLayout->addStretch();
 
-    topControlLayout->addWidget(statusLEDGroup);
+    topControlLayout->addWidget(rxStatusLEDGroup);
+
+    // 发送状态指示灯区域（新增）
+    QGroupBox *txStatusLEDGroup = new QGroupBox("发送状态指示", this);
+    txStatusLEDGroup->setMinimumHeight(60);
+    txStatusLEDGroup->setMaximumHeight(80);
+    QHBoxLayout *txStatusLEDLayout = new QHBoxLayout(txStatusLEDGroup);
+    txStatusLEDLayout->setSpacing(15);
+    txStatusLEDLayout->setContentsMargins(10, 10, 10, 10);
+
+    // 创建发送状态指示灯
+    m_txTakeoffLED = new QLabel(this);
+    m_txLandLED = new QLabel(this);
+    m_txHoverLED = new QLabel(this);
+    m_txReturnLED = new QLabel(this);
+
+    // 添加发送指示灯和标签
+    txStatusLEDLayout->addWidget(new QLabel("发送-启动:", this));
+    txStatusLEDLayout->addWidget(m_txTakeoffLED);
+    txStatusLEDLayout->addWidget(new QLabel("停机:", this));
+    txStatusLEDLayout->addWidget(m_txLandLED);
+    txStatusLEDLayout->addWidget(new QLabel("怠速:", this));
+    txStatusLEDLayout->addWidget(m_txHoverLED);
+    txStatusLEDLayout->addWidget(new QLabel("飞行:", this));
+    txStatusLEDLayout->addWidget(m_txReturnLED);
+    txStatusLEDLayout->addStretch();
+
+    topControlLayout->addWidget(txStatusLEDGroup);
+
+    // 指令记录标签区域（新增）
+    QGroupBox *commandRecordGroup = new QGroupBox("指令记录", this);
+    commandRecordGroup->setMinimumHeight(50);
+    commandRecordGroup->setMaximumHeight(70);
+    QVBoxLayout *commandRecordLayout = new QVBoxLayout(commandRecordGroup);
+    commandRecordLayout->setSpacing(5);
+    commandRecordLayout->setContentsMargins(10, 5, 10, 5);
+
+    m_lastReceivedCommandLabel = new QLabel("最后接收: 无", this);
+    m_lastReceivedCommandLabel->setStyleSheet("font-size: 9pt; color: #0066CC;");
+    m_lastSentCommandLabel = new QLabel("最后发送: 无", this);
+    m_lastSentCommandLabel->setStyleSheet("font-size: 9pt; color: #009900;");
+
+    commandRecordLayout->addWidget(m_lastReceivedCommandLabel);
+    commandRecordLayout->addWidget(m_lastSentCommandLabel);
+
+    topControlLayout->addWidget(commandRecordGroup);
 
     // 操作模式和传输控制区域 - 合并到一行
     QHBoxLayout *modeTransmissionLayout = new QHBoxLayout();
@@ -1052,32 +1121,58 @@ void MainWindow::setupStatusLEDs()
         "    max-height: 16px;"
         "}";
 
-    // 设置初始样式
+    // 设置接收LED初始样式
     m_takeoffLED->setStyleSheet(ledStyleInactive);
     m_landLED->setStyleSheet(ledStyleInactive);
     m_hoverLED->setStyleSheet(ledStyleInactive);
     m_returnLED->setStyleSheet(ledStyleInactive);
     m_transmissionLED->setStyleSheet(transmissionLEDStyleRed);
+    m_rxBlinkLED->setStyleSheet(ledStyleInactive);
 
-    // 创建定时器
+    // 设置发送LED初始样式
+    m_txTakeoffLED->setStyleSheet(ledStyleInactive);
+    m_txLandLED->setStyleSheet(ledStyleInactive);
+    m_txHoverLED->setStyleSheet(ledStyleInactive);
+    m_txReturnLED->setStyleSheet(ledStyleInactive);
+
+    // 创建接收LED定时器
     m_takeoffLEDTimer = new QTimer(this);
     m_landLEDTimer = new QTimer(this);
     m_hoverLEDTimer = new QTimer(this);
     m_returnLEDTimer = new QTimer(this);
     m_transmissionBlinkTimer = new QTimer(this);
+    m_rxBlinkTimer = new QTimer(this);
 
     m_takeoffLEDTimer->setSingleShot(true);
     m_landLEDTimer->setSingleShot(true);
     m_hoverLEDTimer->setSingleShot(true);
     m_returnLEDTimer->setSingleShot(true);
     m_transmissionBlinkTimer->setInterval(500); // 500ms闪烁间隔
+    m_rxBlinkTimer->setSingleShot(true);
 
-    // 连接定时器信号
+    // 创建发送LED定时器
+    m_txTakeoffLEDTimer = new QTimer(this);
+    m_txLandLEDTimer = new QTimer(this);
+    m_txHoverLEDTimer = new QTimer(this);
+    m_txReturnLEDTimer = new QTimer(this);
+
+    m_txTakeoffLEDTimer->setSingleShot(true);
+    m_txLandLEDTimer->setSingleShot(true);
+    m_txHoverLEDTimer->setSingleShot(true);
+    m_txReturnLEDTimer->setSingleShot(true);
+
+    // 连接接收LED定时器信号
     connect(m_takeoffLEDTimer, &QTimer::timeout, this, &MainWindow::onTakeoffLEDTimeout);
     connect(m_landLEDTimer, &QTimer::timeout, this, &MainWindow::onLandLEDTimeout);
     connect(m_hoverLEDTimer, &QTimer::timeout, this, &MainWindow::onHoverLEDTimeout);
     connect(m_returnLEDTimer, &QTimer::timeout, this, &MainWindow::onReturnLEDTimeout);
-    // m_transmissionBlinkTimer连接已移除 - 不再使用传输闪烁功能
+    connect(m_rxBlinkTimer, &QTimer::timeout, this, &MainWindow::onRxBlink);
+
+    // 连接发送LED定时器信号
+    connect(m_txTakeoffLEDTimer, &QTimer::timeout, this, &MainWindow::onTxTakeoffLEDTimeout);
+    connect(m_txLandLEDTimer, &QTimer::timeout, this, &MainWindow::onTxLandLEDTimeout);
+    connect(m_txHoverLEDTimer, &QTimer::timeout, this, &MainWindow::onTxHoverLEDTimeout);
+    connect(m_txReturnLEDTimer, &QTimer::timeout, this, &MainWindow::onTxReturnLEDTimeout);
 
     qDebug() << "ECU状态指示灯初始化完成";
 }
@@ -1144,82 +1239,165 @@ void MainWindow::onConnectButtonClicked()
             // 设置数据传输线程的串口
             m_dataThread->setSerialPort(m_serialPort);
 
-            qDebug() << "串口连接成功:" << portName;
+            qDebug() << "ECU模拟器：串口连接成功:" << portName;
             addToHistory(QString("串口连接成功: %1").arg(portName));
         } else {
-            qDebug() << "串口连接失败:" << m_serialPort->errorString();
+            qDebug() << "ECU模拟器：串口连接失败:" << m_serialPort->errorString();
             addToHistory(QString("串口连接失败: %1").arg(m_serialPort->errorString()));
         }
     } else {
-        // 断开串口
-        m_serialPort->close();
-        m_connectButton->setText("连接");
-        m_connectionStatus->setText("未连接");
-        m_connectionStatus->setStyleSheet("color: red;");
+        // 断开串口连接
+        qDebug() << "ECU模拟器：开始断开串口连接流程...";
 
-        // 停止数据传输
+        // 1. 首先停止数据传输，避免线程访问已关闭的串口
         if (m_isTransmitting) {
+            qDebug() << "ECU模拟器：断开连接：停止数据传输...";
             m_transmissionButton->setChecked(false);
             onTransmissionToggled();
         }
 
-        qDebug() << "串口已断开";
-        addToHistory("串口已断开");
+        // 2. 等待所有线程完全停止
+        if (m_dataThread) {
+            qDebug() << "ECU模拟器：断开连接：等待数据传输线程停止...";
+            m_dataThread->stopTransmission();
+            if (!m_dataThread->wait(3000)) {
+                qDebug() << "警告：ECU数据传输线程未能在3秒内停止";
+                m_dataThread->terminate();
+                m_dataThread->wait(1000);
+            }
+        }
+
+        if (m_receiveThread) {
+            qDebug() << "ECU模拟器：断开连接：等待数据接收线程停止...";
+            m_receiveThread->stopReceiving();
+            if (!m_receiveThread->wait(3000)) {
+                qDebug() << "警告：ECU数据接收线程未能在3秒内停止";
+                m_receiveThread->terminate();
+                m_receiveThread->wait(1000);
+            }
+        }
+
+        // 3. 关闭串口
+        if (m_serialPort->isOpen()) {
+            m_serialPort->close();
+            qDebug() << "ECU模拟器：串口已关闭";
+        }
+
+        // 4. 更新UI状态
+        m_connectButton->setText("连接");
+        m_connectionStatus->setText("未连接");
+        m_connectionStatus->setStyleSheet("color: red;");
+
+        // 5. 更新通信状态指示灯
+        updateCommStatusLED(false, false);
+
+        qDebug() << "ECU模拟器：串口已安全断开，所有线程已停止";
+        addToHistory("串口已安全断开");
     }
 }
 
 void MainWindow::onTransmissionToggled()
 {
+    // 使用状态互斥锁保护传输状态变更操作
+    QMutexLocker stateLock(&m_stateMutex);
+
+    qDebug() << "=== ECU传输状态切换开始 ===";
+    qDebug() << "当前线程ID:" << QThread::currentThreadId();
+    qDebug() << "按钮状态:" << (m_transmissionButton->isChecked() ? "选中" : "未选中");
+    qDebug() << "当前传输状态:" << (m_isTransmitting ? "进行中" : "已停止");
+
     if (m_transmissionButton->isChecked()) {
         // 开始数据传输
+        qDebug() << "开始ECU数据传输流程...";
+
         if (!m_serialPort || !m_serialPort->isOpen()) {
+            qDebug() << "错误：串口未连接，无法开始数据传输";
             m_transmissionButton->setChecked(false);
             addToHistory("错误: 请先连接串口");
             return;
         }
 
+        // 线程安全地更新传输状态
         m_isTransmitting = true;
-        m_transmissionButton->setText("停止传输");
+        qDebug() << "状态已更新：m_isTransmitting = true";
+
+        // UI更新保护
+        {
+            QMutexLocker uiLock(&m_uiUpdateMutex);
+            m_transmissionButton->setText("停止传输");
+            qDebug() << "UI已更新：按钮文本改为'停止传输'";
+        }
 
         // 清除所有图表数据，重新开始
+        qDebug() << "清除图表数据并重置时间基准...";
         clearAllPlots();
 
+        // 重置波形时间并启动数据更新定时器
+        m_waveformTime = 0.0;
+        m_dataUpdateTimer->start();
+        qDebug() << "ECU模拟器：波形时间已重置为0，数据更新定时器已启动";
+
         // 设置传输间隔
-        m_dataThread->setTransmissionInterval(m_intervalSpinBox->value());
+        int interval = m_intervalSpinBox->value();
+        qDebug() << "设置传输间隔:" << interval << "ms";
+        m_dataThread->setTransmissionInterval(interval);
 
         // 设置串口给两个线程
+        qDebug() << "设置串口给传输和接收线程...";
         m_dataThread->setSerialPort(m_serialPort);
         m_receiveThread->setSerialPort(m_serialPort);
 
         // 启动数据传输线程（ECU→GS数据发送）
+        qDebug() << "启动数据传输线程...";
         m_dataThread->startTransmission();
 
         // 启动数据接收线程（GS→ECU指令接收）
+        qDebug() << "启动数据接收线程...";
         m_receiveThread->startReceiving();
 
         // 更新通信状态指示灯（串口已连接但尚未接收到数据）
+        qDebug() << "更新通信状态指示灯...";
         updateCommStatusLED(true, false);
 
-        qDebug() << "数据传输已开始 - 主线程ID:" << QThread::currentThreadId();
+        qDebug() << "ECU数据传输已开始 - 主线程ID:" << QThread::currentThreadId();
         addToHistory(QString("[%1] 数据传输已开始").arg(QDateTime::currentDateTime().toString("hh:mm:ss")));
 
     } else {
         // 停止数据传输
+        qDebug() << "停止ECU数据传输流程...";
+
+        // 线程安全地更新传输状态
         m_isTransmitting = false;
-        m_transmissionButton->setText("开始传输");
+        qDebug() << "状态已更新：m_isTransmitting = false";
+
+        // UI更新保护
+        {
+            QMutexLocker uiLock(&m_uiUpdateMutex);
+            m_transmissionButton->setText("开始传输");
+            qDebug() << "UI已更新：按钮文本改为'开始传输'";
+        }
+
+        // 停止数据更新定时器
+        m_dataUpdateTimer->stop();
+        qDebug() << "ECU模拟器：数据更新定时器已停止";
 
         // 停止数据传输线程（ECU→GS数据发送）
+        qDebug() << "停止数据传输线程...";
         m_dataThread->stopTransmission();
 
         // 停止数据接收线程（GS→ECU指令接收）
+        qDebug() << "停止数据接收线程...";
         m_receiveThread->stopReceiving();
 
         // 更新通信状态指示灯（串口未连接）
+        qDebug() << "更新通信状态指示灯...";
         updateCommStatusLED(false, false);
 
-        qDebug() << "数据传输已停止";
+        qDebug() << "ECU数据传输已停止";
         addToHistory(QString("[%1] 数据传输已停止").arg(QDateTime::currentDateTime().toString("hh:mm:ss")));
     }
+
+    qDebug() << "=== ECU传输状态切换完成 ===";
 }
 
 void MainWindow::onManualValueChanged()
@@ -1309,8 +1487,14 @@ void MainWindow::onCommandReceived(FlightCommand cmd)
     m_flightStatus->setText(QString("状态: 接收到%1指令").arg(cmdName));
     addToHistory(QString("[%1] 接收到%2指令").arg(QDateTime::currentDateTime().toString("hh:mm:ss")).arg(cmdName));
 
-    // 激活对应的状态指示灯
+    // 激活对应的接收状态指示灯
     activateFlightLED(cmd);
+
+    // 接收闪烁指示
+    blinkRxLED();
+
+    // 更新接收指令记录
+    updateCommandRecord(cmd, true);
 
     // 更新通信状态指示灯（串口已连接且正在接收数据）
     updateCommStatusLED(true, true);
@@ -1347,9 +1531,8 @@ void MainWindow::updateSensorData()
     {
         QMutexLocker locker(&m_dataBufferMutex);
 
-        // 添加数据到绘图缓冲区
-        static QDateTime startTime = QDateTime::currentDateTime();
-        double currentTime = startTime.msecsTo(QDateTime::currentDateTime()) / 1000.0;
+        // 添加数据到绘图缓冲区 - 使用波形时间作为时间基准
+        double currentTime = m_waveformTime;
 
         m_timeData.append(currentTime);
         m_rpmData.append(m_currentData.engineRPM);
@@ -1587,6 +1770,53 @@ void MainWindow::activateFlightLED(FlightCommand cmd)
     qDebug() << "ECU模拟器：飞行状态切换完成，当前状态:" << QString::number(static_cast<int>(cmd), 16).toUpper();
 }
 
+// 激活已发送的飞行指令LED（新增）
+void MainWindow::activateSentFlightLED(FlightCommand cmd)
+{
+    // 首先关闭所有发送飞行状态指示灯
+    setLEDStatus(m_txTakeoffLED, false);
+    setLEDStatus(m_txLandLED, false);
+    setLEDStatus(m_txHoverLED, false);
+    setLEDStatus(m_txReturnLED, false);
+
+    // 停止所有发送飞行状态LED定时器
+    m_txTakeoffLEDTimer->stop();
+    m_txLandLEDTimer->stop();
+    m_txHoverLEDTimer->stop();
+    m_txReturnLEDTimer->stop();
+
+    // 根据发送的指令激活对应的状态指示灯（持续点亮）
+    QString cmdName;
+    switch (cmd) {
+        case CMD_START:         // 0x04 - 启动
+            setLEDStatus(m_txTakeoffLED, true);
+            cmdName = "启动";
+            qDebug() << "ECU模拟器：发送启动指示灯激活并保持常亮状态";
+            break;
+        case CMD_STOP:          // 0x00 - 停机
+            setLEDStatus(m_txLandLED, true);
+            cmdName = "停机";
+            qDebug() << "ECU模拟器：发送停机指示灯激活并保持常亮状态";
+            break;
+        case CMD_IDLE:          // 0x05 - 怠速
+            setLEDStatus(m_txHoverLED, true);
+            cmdName = "怠速";
+            qDebug() << "ECU模拟器：发送怠速指示灯激活并保持常亮状态";
+            break;
+        case CMD_FLIGHT:        // 0x08 - 飞行油门控制
+            setLEDStatus(m_txReturnLED, true);
+            cmdName = "飞行";
+            qDebug() << "ECU模拟器：发送飞行指示灯激活并保持常亮状态";
+            break;
+        default:
+            cmdName = "未知";
+            qDebug() << "ECU模拟器：发送未知飞行指令，所有发送状态指示灯关闭";
+            break;
+    }
+
+    qDebug() << "ECU模拟器：发送飞行状态切换完成，发送状态:" << QString::number(static_cast<int>(cmd), 16).toUpper();
+}
+
 void MainWindow::updateCommStatusLED(bool connected, bool receiving)
 {
     QString commLEDStyleRed =
@@ -1663,12 +1893,72 @@ void MainWindow::onReturnLEDTimeout()
     qDebug() << "ECU模拟器：飞行指示灯定时器触发（已废弃，状态保持模式）";
 }
 
-// onTransmissionBlink函数已移除 - 不再使用传输闪烁功能
-// 通信状态LED现在使用固定颜色显示连接和接收状态
+// 新增发送LED定时器槽函数
+void MainWindow::onTxTakeoffLEDTimeout()
+{
+    qDebug() << "ECU模拟器：发送启动指示灯定时器触发（状态保持模式）";
+}
 
-// 清除所有图表数据的函数
+void MainWindow::onTxLandLEDTimeout()
+{
+    qDebug() << "ECU模拟器：发送停机指示灯定时器触发（状态保持模式）";
+}
+
+void MainWindow::onTxHoverLEDTimeout()
+{
+    qDebug() << "ECU模拟器：发送怠速指示灯定时器触发（状态保持模式）";
+}
+
+void MainWindow::onTxReturnLEDTimeout()
+{
+    qDebug() << "ECU模拟器：发送飞行指示灯定时器触发（状态保持模式）";
+}
+
+void MainWindow::onRxBlink()
+{
+    // 接收闪烁结束，熄灭LED
+    setLEDStatus(m_rxBlinkLED, false);
+    qDebug() << "ECU模拟器：接收闪烁结束";
+}
+
+// 接收闪烁指示（新增）
+void MainWindow::blinkRxLED()
+{
+    // 闪烁一次：点亮200ms后熄灭
+    setLEDStatus(m_rxBlinkLED, true);
+    m_rxBlinkTimer->start(200);
+}
+
+// 更新指令记录（新增）
+void MainWindow::updateCommandRecord(FlightCommand cmd, bool isReceived)
+{
+    QString cmdName;
+    switch (cmd) {
+        case CMD_START:  cmdName = "启动"; break;
+        case CMD_STOP:   cmdName = "停机"; break;
+        case CMD_IDLE:   cmdName = "怠速"; break;
+        case CMD_FLIGHT: cmdName = "飞行"; break;
+        default:         cmdName = "未知"; break;
+    }
+
+    QString timeStr = QDateTime::currentDateTime().toString("hh:mm:ss");
+
+    if (isReceived) {
+        m_lastReceivedCommandLabel->setText(QString("最后接收: %1 (%2)")
+                                           .arg(cmdName)
+                                           .arg(timeStr));
+    } else {
+        m_lastSentCommandLabel->setText(QString("最后发送: %1 (%2)")
+                                       .arg(cmdName)
+                                       .arg(timeStr));
+    }
+}
+
+// 清除所有图表数据的函数 - 增强版本，防止重新开始时的卡顿
 void MainWindow::clearAllPlots()
 {
+    qDebug() << "ECU模拟器：开始清除所有图表数据并重置时间基准...";
+
     QMutexLocker locker(&m_dataBufferMutex);
 
     // 清除所有数据缓冲区
@@ -1682,23 +1972,60 @@ void MainWindow::clearAllPlots()
     m_fuelPressureData.clear();
     m_intakePressureData.clear();
 
-    // 清除图表显示
-    m_rpmPlot->graph(0)->data()->clear();
-    m_throttlePlot->graph(0)->data()->clear();
-    m_temperaturePlot->graph(0)->data()->clear();
-    m_temperaturePlot->graph(1)->data()->clear();
-    m_temperaturePlot->graph(2)->data()->clear();
-    m_temperaturePlot->graph(3)->data()->clear();
-    m_pressurePlot->graph(0)->data()->clear();
-    m_pressurePlot->graph(1)->data()->clear();
+    // 重置时间基准 - 确保新的数据传输从0开始
+    m_waveformTime = 0.0;
+    qDebug() << "ECU模拟器：波形时间已重置为0";
 
-    // 重绘图表
-    m_rpmPlot->replot();
-    m_throttlePlot->replot();
-    m_temperaturePlot->replot();
-    m_pressurePlot->replot();
+    // 安全清除图表显示 - 添加空指针检查
+    if (m_rpmPlot && m_rpmPlot->graph(0)) {
+        m_rpmPlot->graph(0)->data()->clear();
+    }
+    if (m_throttlePlot && m_throttlePlot->graph(0)) {
+        m_throttlePlot->graph(0)->data()->clear();
+    }
+    if (m_temperaturePlot) {
+        for (int i = 0; i < m_temperaturePlot->graphCount(); ++i) {
+            if (m_temperaturePlot->graph(i)) {
+                m_temperaturePlot->graph(i)->data()->clear();
+            }
+        }
+    }
+    if (m_pressurePlot) {
+        for (int i = 0; i < m_pressurePlot->graphCount(); ++i) {
+            if (m_pressurePlot->graph(i)) {
+                m_pressurePlot->graph(i)->data()->clear();
+            }
+        }
+    }
 
-    qDebug() << "ECU模拟器：所有图表数据已清除并重绘";
+    // 重置坐标轴范围，避免显示异常
+    if (m_rpmPlot) {
+        m_rpmPlot->xAxis->setRange(0, 30);
+        m_rpmPlot->yAxis->setRange(0, 8000);
+    }
+    if (m_throttlePlot) {
+        m_throttlePlot->xAxis->setRange(0, 30);
+        m_throttlePlot->yAxis->setRange(0, 100);
+    }
+    if (m_temperaturePlot) {
+        m_temperaturePlot->xAxis->setRange(0, 30);
+        m_temperaturePlot->yAxis->setRange(0, 200);
+    }
+    if (m_pressurePlot) {
+        m_pressurePlot->xAxis->setRange(0, 30);
+        m_pressurePlot->yAxis->setRange(0, 120);
+    }
+
+    // 使用异步重绘避免UI卡顿
+    QTimer::singleShot(0, [this]() {
+        if (m_rpmPlot) m_rpmPlot->replot(QCustomPlot::rpQueuedReplot);
+        if (m_throttlePlot) m_throttlePlot->replot(QCustomPlot::rpQueuedReplot);
+        if (m_temperaturePlot) m_temperaturePlot->replot(QCustomPlot::rpQueuedReplot);
+        if (m_pressurePlot) m_pressurePlot->replot(QCustomPlot::rpQueuedReplot);
+        qDebug() << "ECU模拟器：所有图表异步重绘完成";
+    });
+
+    qDebug() << "ECU模拟器：所有图表数据已清除，时间基准已重置";
 }
 
 // 线程健康监控函数

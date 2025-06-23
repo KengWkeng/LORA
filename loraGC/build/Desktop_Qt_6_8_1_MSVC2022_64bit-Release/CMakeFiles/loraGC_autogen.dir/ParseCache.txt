@@ -1172,8 +1172,8 @@ C:/Users/80911/Documents/QT/LORA/loraGC/qcustomplot.h
  mdp:D:/Qt/6.8.1/msvc2022_64/include/QtWidgets/qwidget.h
  mdp:D:/Qt/6.8.1/msvc2022_64/include/QtWidgets/qwidgetaction.h
  mdp:D:/Qt/6.8.1/msvc2022_64/include/QtWidgets/qwizard.h
-C:/Users/80911/Documents/QT/LORA/loraGC/qcustomplot.cpp
 C:/Users/80911/Documents/QT/LORA/loraGC/main.cpp
+C:/Users/80911/Documents/QT/LORA/loraGC/qcustomplot.cpp
 C:/Users/80911/Documents/QT/LORA/loraGC/mainwindow.cpp
  mid:mainwindow.moc
  mdp:C:/Users/80911/Documents/QT/LORA/loraGC/mainwindow.cpp

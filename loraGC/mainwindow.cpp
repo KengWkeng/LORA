@@ -4,9 +4,11 @@
 // DataStorageThread 实现 - 专用数据存储线程
 DataStorageThread::DataStorageThread(QObject *parent)
     : QThread(parent), m_running(false), m_recording(false),
-      m_csvStream(nullptr), m_csvFile(nullptr)
+      m_csvStream(nullptr), m_csvFile(nullptr),
+      m_autoSaveInterval(5000), m_pendingWrites(0) // 5秒自动保存间隔
 {
     qDebug() << "数据存储线程对象创建 - 线程ID:" << QThread::currentThreadId();
+    m_autoSaveTimer.start();
 }
 
 DataStorageThread::~DataStorageThread()
@@ -56,8 +58,40 @@ void DataStorageThread::addDataToQueue(const SensorData &data)
         // 限制队列大小，避免内存过度占用
         if (m_dataQueue.size() > 1000) {
             m_dataQueue.dequeue(); // 移除最旧的数据
-            qDebug() << "数据存储线程：队列已满，移除旧数据";
+            qDebug() << "数据存储线程：数据队列已满，移除旧数据";
         }
+    }
+}
+
+// 新增：添加传输记录到队列
+void DataStorageThread::addTransmissionRecord(FlightCommand cmd)
+{
+    QMutexLocker locker(&m_mutex);
+    if (m_recording) {
+        TransmissionRecord record;
+        record.timestamp = QDateTime::currentMSecsSinceEpoch();
+        record.command = cmd;
+        record.systemTime = QDateTime::currentDateTime().toString("yyyy-MM-dd hh:mm:ss.zzz");
+
+        // 设置指令名称
+        switch (cmd) {
+            case CMD_START:  record.commandName = "启动"; break;
+            case CMD_STOP:   record.commandName = "停机"; break;
+            case CMD_IDLE:   record.commandName = "怠速"; break;
+            case CMD_FLIGHT: record.commandName = "飞行"; break;
+            default:         record.commandName = "未知"; break;
+        }
+
+        m_transmissionQueue.enqueue(record);
+        m_condition.wakeAll();
+
+        // 限制传输队列大小
+        if (m_transmissionQueue.size() > 500) {
+            m_transmissionQueue.dequeue();
+            qDebug() << "数据存储线程：传输队列已满，移除旧记录";
+        }
+
+        qDebug() << "数据存储线程：添加传输记录 -" << record.commandName << "时间:" << record.systemTime;
     }
 }
 
@@ -69,7 +103,7 @@ void DataStorageThread::run()
         QMutexLocker locker(&m_mutex);
 
         // 等待数据或状态变化
-        if (m_dataQueue.isEmpty() && m_running) {
+        if (m_dataQueue.isEmpty() && m_transmissionQueue.isEmpty() && m_running) {
             m_condition.wait(&m_mutex, 1000); // 最多等待1秒
         }
 
@@ -82,6 +116,12 @@ void DataStorageThread::run()
 
         // 处理数据队列
         processDataQueue();
+
+        // 处理传输记录队列
+        processTransmissionQueue();
+
+        // 自动保存检查
+        autoSaveCheck();
     }
 
     // 线程结束前清理资源
@@ -105,16 +145,38 @@ void DataStorageThread::processDataQueue()
         processedCount++;
     }
 
-    // 如果处理了数据，刷新文件缓冲区
-    if (processedCount > 0 && m_csvStream) {
-        m_csvStream->flush();
+    // 如果处理了数据，更新待写入计数
+    if (processedCount > 0) {
+        m_pendingWrites += processedCount;
         qint64 elapsed = timer.elapsed();
-        qDebug() << "数据存储线程：批量处理了" << processedCount << "条数据，耗时" << elapsed << "ms，队列剩余" << m_dataQueue.size() << "条";
+        qDebug() << "数据存储线程：批量处理了" << processedCount << "条传感器数据，耗时" << elapsed << "ms，队列剩余" << m_dataQueue.size() << "条";
 
         // 性能警告
         if (elapsed > 100) {
-            qDebug() << "警告：数据存储处理耗时过长，可能影响性能";
+            qDebug() << "警告：传感器数据存储处理耗时过长，可能影响性能";
         }
+    }
+}
+
+// 处理传输记录队列（新增）
+void DataStorageThread::processTransmissionQueue()
+{
+    int processedCount = 0;
+    const int maxBatchSize = 20; // 传输记录批量处理数量较少
+
+    QElapsedTimer timer;
+    timer.start();
+
+    while (!m_transmissionQueue.isEmpty() && processedCount < maxBatchSize) {
+        TransmissionRecord record = m_transmissionQueue.dequeue();
+        writeTransmissionToCSV(record);
+        processedCount++;
+    }
+
+    if (processedCount > 0) {
+        m_pendingWrites += processedCount;
+        qint64 elapsed = timer.elapsed();
+        qDebug() << "数据存储线程：批量处理了" << processedCount << "条传输记录，耗时" << elapsed << "ms，队列剩余" << m_transmissionQueue.size() << "条";
     }
 }
 
@@ -124,8 +186,19 @@ void DataStorageThread::writeDataToCSV(const SensorData &data)
 
     QString currentTime = QDateTime::currentDateTime().toString("yyyy-MM-dd hh:mm:ss.zzz");
 
+    // 获取当前飞行指令名称
+    QString currentCommandName;
+    switch (data.currentCommand) {
+        case CMD_START:  currentCommandName = "启动"; break;
+        case CMD_STOP:   currentCommandName = "停机"; break;
+        case CMD_IDLE:   currentCommandName = "怠速"; break;
+        case CMD_FLIGHT: currentCommandName = "飞行"; break;
+        default:         currentCommandName = "未知"; break;
+    }
+
     *m_csvStream << data.timestamp << ","
                  << currentTime << ","
+                 << "传感器数据" << ","
                  << data.engineRPM << ","
                  << data.throttlePos << ","
                  << (data.cylinderTemp / 10.0) << ","
@@ -133,7 +206,27 @@ void DataStorageThread::writeDataToCSV(const SensorData &data)
                  << (data.rotorTemp / 10.0) << ","
                  << (data.intakeTemp / 10.0) << ","
                  << (data.fuelPressure / 10.0) << ","
-                 << (data.intakePressure / 10.0) << "\n";
+                 << (data.intakePressure / 10.0) << ","
+                 << currentCommandName << "\n";
+}
+
+// 写入传输记录到CSV（新增）
+void DataStorageThread::writeTransmissionToCSV(const TransmissionRecord &record)
+{
+    if (!m_csvStream) return;
+
+    *m_csvStream << record.timestamp << ","
+                 << record.systemTime << ","
+                 << "传输记录" << ","
+                 << "0" << ","  // 转速
+                 << "0" << ","  // 节气门位置
+                 << "0" << ","  // 缸温
+                 << "0" << ","  // 排温
+                 << "0" << ","  // 转子温度
+                 << "0" << ","  // 进气温度
+                 << "0" << ","  // 燃油压力
+                 << "0" << ","  // 进气压力
+                 << record.commandName << "\n";
 }
 
 void DataStorageThread::openCSVFile()
@@ -148,8 +241,8 @@ void DataStorageThread::openCSVFile()
     if (m_csvFile->open(QIODevice::WriteOnly | QIODevice::Text)) {
         m_csvStream = new QTextStream(m_csvFile);
 
-        // 写入CSV头部
-        *m_csvStream << "时间戳,系统时间,转速(RPM),节气门位置(%),缸温(°C),排温(°C),转子温度(°C),进气温度(°C),燃油压力(kPa),进气压力(kPa)\n";
+        // 写入CSV头部（包含新的列）
+        *m_csvStream << "时间戳,系统时间,记录类型,转速(RPM),节气门位置(%),缸温(°C),排温(°C),转子温度(°C),进气温度(°C),燃油压力(kPa),进气压力(kPa),飞行指令\n";
         m_csvStream->flush();
 
         emit recordingStarted(m_fileName);
@@ -175,6 +268,29 @@ void DataStorageThread::closeCSVFile()
         m_csvFile = nullptr;
         emit recordingStopped();
         qDebug() << "数据存储线程：CSV文件已关闭";
+    }
+}
+
+// 自动保存检查（新增）
+void DataStorageThread::autoSaveCheck()
+{
+    // 检查是否需要自动保存
+    if (m_csvStream && m_pendingWrites > 0) {
+        qint64 elapsed = m_autoSaveTimer.elapsed();
+
+        // 满足以下条件之一时进行自动保存：
+        // 1. 超过自动保存间隔时间
+        // 2. 待写入记录数超过100条
+        if (elapsed >= m_autoSaveInterval || m_pendingWrites >= 100) {
+            m_csvStream->flush();
+
+            qDebug() << "数据存储线程：自动保存触发 - 待写入记录数:" << m_pendingWrites
+                     << "，距离上次保存:" << elapsed << "ms";
+
+            // 重置计数器和定时器
+            m_pendingWrites = 0;
+            m_autoSaveTimer.restart();
+        }
     }
 }
 
@@ -509,10 +625,13 @@ MainWindow::MainWindow(QWidget *parent)
     , ui(new Ui::MainWindow)
     , m_serialPort(nullptr)
     , m_isCollecting(false)
+    , m_isTransmitting(false) // 初始化传输状态
+    , m_autoStopTransmission(false) // 初始化自动停止标志
     , m_dataThread(nullptr)
     , m_storageThread(nullptr)
     , m_currentFlightCommand(CMD_STOP) // 初始状态为停机
     , m_isReceivingData(false) // 初始化通信状态
+    , m_startTime(QDateTime::currentMSecsSinceEpoch()) // 初始化时间基准
 {
     ui->setupUi(this);
 
@@ -543,6 +662,14 @@ MainWindow::MainWindow(QWidget *parent)
                 qDebug() << "地面控制站：指令发送确认 - " << QString::number(static_cast<int>(cmd), 16);
                 // 实时更新飞行状态指示灯，确保与实际发送的指令同步
                 activateFlightLED(cmd);
+                // 更新传输记录
+                updateTransmissionRecord(cmd);
+                // 传输闪烁指示
+                blinkTransmissionLED();
+                // 添加传输记录到存储线程
+                if (m_storageThread) {
+                    m_storageThread->addTransmissionRecord(cmd);
+                }
                 qDebug() << "地面控制站：飞行状态指示灯已同步更新为实际发送指令";
             }, Qt::QueuedConnection);
     connect(m_transmissionThread, &DataTransmissionThread::transmissionError,
@@ -628,10 +755,10 @@ void MainWindow::setupUI()
     // 主布局
     QVBoxLayout *mainLayout = new QVBoxLayout(centralWidget);
 
-    // 顶部控制区域 - 修复布局
+    // 顶部控制区域 - 修复布局，适应新增的LED组件和传输记录
     QWidget *topControlWidget = new QWidget(this);
-    topControlWidget->setMinimumHeight(180); // 设置最小高度确保内容显示
-    topControlWidget->setMaximumHeight(220); // 增加最大高度避免重叠
+    topControlWidget->setMinimumHeight(280); // 进一步增加最小高度以适应所有新增组件
+    topControlWidget->setMaximumHeight(330); // 进一步增加最大高度避免重叠
     QVBoxLayout *topControlLayout = new QVBoxLayout(topControlWidget);
     topControlLayout->setSpacing(8); // 增加间距避免重叠
     topControlLayout->setContentsMargins(10, 10, 10, 10); // 增加边距
@@ -660,35 +787,83 @@ void MainWindow::setupUI()
     serialLayout->addStretch();
     topControlLayout->addWidget(serialGroup);
 
-    // 飞行状态指示灯区域
-    QGroupBox *statusLEDGroup = new QGroupBox("飞行状态指示", this);
-    statusLEDGroup->setMinimumHeight(60); // 设置最小高度
-    statusLEDGroup->setMaximumHeight(80); // 增加最大高度
-    QHBoxLayout *statusLEDLayout = new QHBoxLayout(statusLEDGroup);
-    statusLEDLayout->setSpacing(15); // 增加间距
-    statusLEDLayout->setContentsMargins(10, 10, 10, 10); // 增加边距
+    // 发送状态指示灯区域
+    QGroupBox *sendStatusLEDGroup = new QGroupBox("发送状态指示", this);
+    sendStatusLEDGroup->setMinimumHeight(60);
+    sendStatusLEDGroup->setMaximumHeight(80);
+    QHBoxLayout *sendStatusLEDLayout = new QHBoxLayout(sendStatusLEDGroup);
+    sendStatusLEDLayout->setSpacing(15);
+    sendStatusLEDLayout->setContentsMargins(10, 10, 10, 10);
 
-    // 创建状态指示灯
+    // 创建发送状态指示灯
     m_takeoffLED = new QLabel(this);
     m_landLED = new QLabel(this);
     m_hoverLED = new QLabel(this);
     m_returnLED = new QLabel(this);
     m_commStatusLED = new QLabel(this);
 
-    // 添加指示灯和标签（匹配新的飞行指令）
-    statusLEDLayout->addWidget(new QLabel("启动:", this));
-    statusLEDLayout->addWidget(m_takeoffLED);
-    statusLEDLayout->addWidget(new QLabel("停机:", this));
-    statusLEDLayout->addWidget(m_landLED);
-    statusLEDLayout->addWidget(new QLabel("怠速:", this));
-    statusLEDLayout->addWidget(m_hoverLED);
-    statusLEDLayout->addWidget(new QLabel("飞行:", this));
-    statusLEDLayout->addWidget(m_returnLED);
-    statusLEDLayout->addWidget(new QLabel("通信:", this));
-    statusLEDLayout->addWidget(m_commStatusLED);
-    statusLEDLayout->addStretch();
+    // 添加发送指示灯和标签
+    sendStatusLEDLayout->addWidget(new QLabel("发送-启动:", this));
+    sendStatusLEDLayout->addWidget(m_takeoffLED);
+    sendStatusLEDLayout->addWidget(new QLabel("停机:", this));
+    sendStatusLEDLayout->addWidget(m_landLED);
+    sendStatusLEDLayout->addWidget(new QLabel("怠速:", this));
+    sendStatusLEDLayout->addWidget(m_hoverLED);
+    sendStatusLEDLayout->addWidget(new QLabel("飞行:", this));
+    sendStatusLEDLayout->addWidget(m_returnLED);
+    sendStatusLEDLayout->addWidget(new QLabel("通信:", this));
+    sendStatusLEDLayout->addWidget(m_commStatusLED);
+    sendStatusLEDLayout->addStretch();
 
-    topControlLayout->addWidget(statusLEDGroup);
+    topControlLayout->addWidget(sendStatusLEDGroup);
+
+    // 接收状态指示灯区域（新增）
+    QGroupBox *rxStatusLEDGroup = new QGroupBox("接收状态指示", this);
+    rxStatusLEDGroup->setMinimumHeight(60);
+    rxStatusLEDGroup->setMaximumHeight(80);
+    QHBoxLayout *rxStatusLEDLayout = new QHBoxLayout(rxStatusLEDGroup);
+    rxStatusLEDLayout->setSpacing(15);
+    rxStatusLEDLayout->setContentsMargins(10, 10, 10, 10);
+
+    // 创建接收状态指示灯
+    m_rxTakeoffLED = new QLabel(this);
+    m_rxLandLED = new QLabel(this);
+    m_rxHoverLED = new QLabel(this);
+    m_rxReturnLED = new QLabel(this);
+    m_rxDataLED = new QLabel(this);
+
+    // 添加接收指示灯和标签
+    rxStatusLEDLayout->addWidget(new QLabel("接收-启动:", this));
+    rxStatusLEDLayout->addWidget(m_rxTakeoffLED);
+    rxStatusLEDLayout->addWidget(new QLabel("停机:", this));
+    rxStatusLEDLayout->addWidget(m_rxLandLED);
+    rxStatusLEDLayout->addWidget(new QLabel("怠速:", this));
+    rxStatusLEDLayout->addWidget(m_rxHoverLED);
+    rxStatusLEDLayout->addWidget(new QLabel("飞行:", this));
+    rxStatusLEDLayout->addWidget(m_rxReturnLED);
+    rxStatusLEDLayout->addWidget(new QLabel("数据接收:", this));
+    rxStatusLEDLayout->addWidget(m_rxDataLED);
+    rxStatusLEDLayout->addStretch();
+
+    topControlLayout->addWidget(rxStatusLEDGroup);
+
+    // 传输记录标签区域（新增）
+    QGroupBox *recordGroup = new QGroupBox("传输记录", this);
+    recordGroup->setMinimumHeight(50);
+    recordGroup->setMaximumHeight(70);
+    QVBoxLayout *recordLayout = new QVBoxLayout(recordGroup);
+    recordLayout->setSpacing(5);
+    recordLayout->setContentsMargins(10, 5, 10, 5);
+
+    m_lastTransmissionLabel = new QLabel("最后发送: 无", this);
+    m_lastTransmissionLabel->setStyleSheet("font-size: 9pt; color: #0066CC;");
+    m_lastReceivedLabel = new QLabel("最后接收: 无", this);
+    m_lastReceivedLabel->setStyleSheet("font-size: 9pt; color: #009900;");
+
+    recordLayout->addWidget(m_lastTransmissionLabel);
+    recordLayout->addWidget(m_lastReceivedLabel);
+
+    topControlLayout->addWidget(recordGroup);
 
     // 飞行指令和数据采集控制区域 - 合并到一行
     QHBoxLayout *controlRowLayout = new QHBoxLayout();
@@ -935,14 +1110,21 @@ void MainWindow::setupStatusLEDs()
         "    max-height: 16px;"
         "}";
 
-    // 设置初始样式
+    // 设置发送LED初始样式
     m_takeoffLED->setStyleSheet(ledStyleInactive);
     m_landLED->setStyleSheet(ledStyleInactive);
     m_hoverLED->setStyleSheet(ledStyleInactive);
     m_returnLED->setStyleSheet(ledStyleInactive);
     m_commStatusLED->setStyleSheet(commLEDStyleRed);
 
-    // 创建定时器
+    // 设置接收LED初始样式
+    m_rxTakeoffLED->setStyleSheet(ledStyleInactive);
+    m_rxLandLED->setStyleSheet(ledStyleInactive);
+    m_rxHoverLED->setStyleSheet(ledStyleInactive);
+    m_rxReturnLED->setStyleSheet(ledStyleInactive);
+    m_rxDataLED->setStyleSheet(ledStyleInactive);
+
+    // 创建发送LED定时器
     m_takeoffLEDTimer = new QTimer(this);
     m_landLEDTimer = new QTimer(this);
     m_hoverLEDTimer = new QTimer(this);
@@ -953,11 +1135,34 @@ void MainWindow::setupStatusLEDs()
     m_hoverLEDTimer->setSingleShot(true);
     m_returnLEDTimer->setSingleShot(true);
 
-    // 连接定时器信号
+    // 创建接收LED定时器
+    m_rxTakeoffLEDTimer = new QTimer(this);
+    m_rxLandLEDTimer = new QTimer(this);
+    m_rxHoverLEDTimer = new QTimer(this);
+    m_rxReturnLEDTimer = new QTimer(this);
+    m_rxDataBlinkTimer = new QTimer(this);
+    m_transmissionBlinkTimer = new QTimer(this);
+
+    m_rxTakeoffLEDTimer->setSingleShot(true);
+    m_rxLandLEDTimer->setSingleShot(true);
+    m_rxHoverLEDTimer->setSingleShot(true);
+    m_rxReturnLEDTimer->setSingleShot(true);
+    m_rxDataBlinkTimer->setSingleShot(true);
+    m_transmissionBlinkTimer->setSingleShot(true);
+
+    // 连接发送LED定时器信号
     connect(m_takeoffLEDTimer, &QTimer::timeout, this, &MainWindow::onTakeoffLEDTimeout);
     connect(m_landLEDTimer, &QTimer::timeout, this, &MainWindow::onLandLEDTimeout);
     connect(m_hoverLEDTimer, &QTimer::timeout, this, &MainWindow::onHoverLEDTimeout);
     connect(m_returnLEDTimer, &QTimer::timeout, this, &MainWindow::onReturnLEDTimeout);
+
+    // 连接接收LED定时器信号
+    connect(m_rxTakeoffLEDTimer, &QTimer::timeout, this, &MainWindow::onRxTakeoffLEDTimeout);
+    connect(m_rxLandLEDTimer, &QTimer::timeout, this, &MainWindow::onRxLandLEDTimeout);
+    connect(m_rxHoverLEDTimer, &QTimer::timeout, this, &MainWindow::onRxHoverLEDTimeout);
+    connect(m_rxReturnLEDTimer, &QTimer::timeout, this, &MainWindow::onRxReturnLEDTimeout);
+    connect(m_rxDataBlinkTimer, &QTimer::timeout, this, &MainWindow::onRxDataBlink);
+    connect(m_transmissionBlinkTimer, &QTimer::timeout, this, &MainWindow::onTransmissionBlink);
 
     qDebug() << "状态指示灯初始化完成";
 }
@@ -987,25 +1192,45 @@ void MainWindow::onSerialPortChanged()
 
 void MainWindow::onConnectButtonClicked()
 {
+    // 使用状态互斥锁保护连接状态变更操作
+    QMutexLocker stateLock(&m_stateMutex);
+
+    qDebug() << "=== 串口连接状态切换开始 ===";
+    qDebug() << "当前线程ID:" << QThread::currentThreadId();
+    qDebug() << "串口当前状态:" << (m_serialPort->isOpen() ? "已连接" : "未连接");
+
     if (!m_serialPort->isOpen()) {
         // 连接串口
+        qDebug() << "开始连接串口流程...";
+
         QString portName = m_portComboBox->currentData().toString();
         if (portName.isEmpty()) {
             qDebug() << "错误: 未选择有效串口";
+            addToHistory("错误: 请选择有效的串口");
             return;
         }
 
+        qDebug() << "尝试连接串口:" << portName;
         m_serialPort->setPortName(portName);
 
         if (m_serialPort->open(QIODevice::ReadWrite)) {
-            m_connectButton->setText("断开");
-            m_connectionStatus->setText("已连接");
-            m_connectionStatus->setStyleSheet("color: green;");
+            qDebug() << "串口连接成功，更新UI状态...";
+
+            // UI更新保护
+            {
+                QMutexLocker uiLock(&m_uiUpdateMutex);
+                m_connectButton->setText("断开");
+                m_connectionStatus->setText("已连接");
+                m_connectionStatus->setStyleSheet("color: green;");
+                qDebug() << "UI状态已更新：连接成功";
+            }
 
             // 设置串口管理器的串口对象
+            qDebug() << "设置串口管理器...";
             SerialPortManager::instance().setSerialPort(m_serialPort);
 
             // 更新通信状态指示灯
+            qDebug() << "更新通信状态指示灯...";
             updateCommStatusLED(true, false);
 
             qDebug() << "串口连接成功:" << portName;
@@ -1015,26 +1240,48 @@ void MainWindow::onConnectButtonClicked()
             addToHistory(QString("串口连接失败: %1").arg(m_serialPort->errorString()));
         }
     } else {
-        // 断开串口
-        m_serialPort->close();
-        m_connectButton->setText("连接");
-        m_connectionStatus->setText("未连接");
-        m_connectionStatus->setStyleSheet("color: red;");
+        // 断开串口 - 增强版本，确保线程安全清理
+        qDebug() << "开始断开串口连接，进行线程安全清理...";
 
-        // 清除串口管理器的串口对象
-        SerialPortManager::instance().setSerialPort(nullptr);
-
-        // 更新通信状态指示灯
-        updateCommStatusLED(false, false);
-
-        // 停止数据采集
+        // 1. 首先停止数据采集和传输，避免线程访问已关闭的串口
         if (m_isCollecting) {
+            qDebug() << "断开连接：停止数据采集...";
             m_dataCollectionButton->setChecked(false);
             onDataCollectionToggled();
         }
 
-        qDebug() << "串口已断开";
-        addToHistory("串口已断开");
+        // 2. 等待所有线程完全停止
+        if (m_dataThread) {
+            qDebug() << "断开连接：等待数据采集线程停止...";
+            m_dataThread->stopCollection();
+            // 给线程一些时间完全停止
+            QThread::msleep(100);
+        }
+
+        if (m_transmissionThread) {
+            qDebug() << "断开连接：等待数据传输线程停止...";
+            m_transmissionThread->stopTransmission();
+            QThread::msleep(100);
+        }
+
+        // 3. 清除串口管理器的串口对象（在关闭串口之前）
+        SerialPortManager::instance().setSerialPort(nullptr);
+
+        // 4. 关闭串口
+        if (m_serialPort->isOpen()) {
+            m_serialPort->close();
+        }
+
+        // 5. 更新UI状态
+        m_connectButton->setText("连接");
+        m_connectionStatus->setText("未连接");
+        m_connectionStatus->setStyleSheet("color: red;");
+
+        // 6. 更新通信状态指示灯
+        updateCommStatusLED(false, false);
+
+        qDebug() << "串口已安全断开，所有线程已停止";
+        addToHistory("串口已安全断开");
     }
 }
 // 处理飞行指令按钮点击事件（使用新的指令编码）
@@ -1074,58 +1321,106 @@ void MainWindow::onFlightCommandClicked()
 
 void MainWindow::onDataCollectionToggled()
 {
+    // 使用状态互斥锁保护状态变更操作
+    QMutexLocker stateLock(&m_stateMutex);
+
+    qDebug() << "=== 数据采集状态切换开始 ===";
+    qDebug() << "当前线程ID:" << QThread::currentThreadId();
+    qDebug() << "按钮状态:" << (m_dataCollectionButton->isChecked() ? "选中" : "未选中");
+    qDebug() << "当前采集状态:" << (m_isCollecting ? "进行中" : "已停止");
+
     if (m_dataCollectionButton->isChecked()) {
         // 开始数据采集
+        qDebug() << "开始数据采集流程...";
+
         if (!m_serialPort || !m_serialPort->isOpen()) {
+            qDebug() << "错误：串口未连接，无法开始数据采集";
             m_dataCollectionButton->setChecked(false);
             addToHistory("错误: 请先连接串口");
             return;
         }
 
+        // 线程安全地更新状态
         m_isCollecting = true;
-        m_dataCollectionButton->setText("停止采集");
+        qDebug() << "状态已更新：m_isCollecting = true";
+
+        // UI更新保护
+        {
+            QMutexLocker uiLock(&m_uiUpdateMutex);
+            m_dataCollectionButton->setText("停止采集");
+            qDebug() << "UI已更新：按钮文本改为'停止采集'";
+        }
 
         // 清除所有图表数据，重新开始
+        qDebug() << "清除图表数据并重置时间基准...";
         clearAllPlots();
 
         // 启动数据采集线程（ECU→GS数据接收）
+        qDebug() << "启动数据采集线程...";
         m_dataThread->startCollection();
 
-        // 启动数据传输线程（GS→ECU指令发送）
-        m_transmissionThread->startTransmission();
-
         // 启动绘图更新定时器
+        qDebug() << "启动绘图更新定时器...";
         m_plotUpdateTimer->start();
 
         // 开始数据记录 - 使用存储线程
         QString fileName = QString("result/sensor_data_%1.csv")
                           .arg(QDateTime::currentDateTime().toString("yyyyMMdd_hhmmss"));
+        qDebug() << "启动数据存储线程，文件名:" << fileName;
         m_storageThread->startRecording(fileName);
 
-        qDebug() << "数据采集已开始 - 主线程ID:" << QThread::currentThreadId();
-        addToHistory(QString("[%1] 数据采集已开始").arg(QDateTime::currentDateTime().toString("hh:mm:ss")));
+        // 启动数据传输线程建立通信连接，但不自动发送指令
+        qDebug() << "启动数据传输线程建立通信连接...";
+        m_transmissionThread->startTransmission();
+        m_isTransmitting = true; // 标记传输线程已启动，但不循环发送指令
+
+        qDebug() << "数据采集已开始，通信连接已建立，等待用户手动发送指令 - 主线程ID:" << QThread::currentThreadId();
+        addToHistory(QString("[%1] 数据采集已开始，通信连接已建立，可点击飞行指令按钮发送指令").arg(QDateTime::currentDateTime().toString("hh:mm:ss")));
 
     } else {
         // 停止数据采集
+        qDebug() << "停止数据采集流程...";
+
+        // 线程安全地更新状态
         m_isCollecting = false;
-        m_dataCollectionButton->setText("开始采集");
+        qDebug() << "状态已更新：m_isCollecting = false";
+
+        // UI更新保护
+        {
+            QMutexLocker uiLock(&m_uiUpdateMutex);
+            m_dataCollectionButton->setText("开始采集");
+            qDebug() << "UI已更新：按钮文本改为'开始采集'";
+        }
+
+        // 停止传输线程
+        if (m_isTransmitting) {
+            qDebug() << "停止数据传输线程...";
+            m_transmissionThread->stopTransmission();
+            m_isTransmitting = false;
+        }
 
         // 停止数据采集线程（ECU→GS数据接收）
+        qDebug() << "停止数据采集线程...";
         m_dataThread->stopCollection();
 
-        // 停止数据传输线程（GS→ECU指令发送）
-        m_transmissionThread->stopTransmission();
-
         // 停止绘图更新定时器
+        qDebug() << "停止绘图更新定时器...";
         m_plotUpdateTimer->stop();
 
         // 停止数据记录
+        qDebug() << "停止数据存储线程...";
         m_storageThread->stopRecording();
+
+
 
         qDebug() << "数据采集已停止 - 主线程ID:" << QThread::currentThreadId();
         addToHistory(QString("[%1] 数据采集已停止").arg(QDateTime::currentDateTime().toString("hh:mm:ss")));
     }
+
+    qDebug() << "=== 数据采集状态切换完成 ===";
 }
+
+
 
 void MainWindow::onDataReceived(const SensorData &data)
 {
@@ -1172,6 +1467,17 @@ void MainWindow::onDataReceived(const SensorData &data)
 
     // 更新通信状态指示灯
     updateCommStatusLED(true, true);
+
+    // 检查传输停止条件 - 当ECU返回的飞行指令状态与地面站当前指令匹配时
+    if (m_isTransmitting && !m_autoStopTransmission) {
+        checkTransmissionStopCondition(data.currentCommand);
+    }
+
+    // 激活接收到的飞行指令LED并更新接收记录
+    activateReceivedFlightLED(data.currentCommand);
+
+    // 数据接收闪烁指示
+    blinkRxDataLED();
 
     // 减少历史显示更新频率，避免UI卡顿
     static int updateCounter = 0;
@@ -1367,9 +1673,11 @@ void MainWindow::onCommunicationStatusChanged(bool receiving)
     }
 }
 
-// 清除所有图表数据的函数
+// 清除所有图表数据的函数 - 增强版本，防止重新开始时的卡顿
 void MainWindow::clearAllPlots()
 {
+    qDebug() << "开始清除所有图表数据并重置时间基准...";
+
     QMutexLocker locker(&m_dataBufferMutex);
 
     // 清除所有数据缓冲区
@@ -1383,23 +1691,100 @@ void MainWindow::clearAllPlots()
     m_fuelPressureData.clear();
     m_intakePressureData.clear();
 
-    // 清除图表显示
-    m_rpmPlot->graph(0)->data()->clear();
-    m_throttlePlot->graph(0)->data()->clear();
-    m_temperaturePlot->graph(0)->data()->clear();
-    m_temperaturePlot->graph(1)->data()->clear();
-    m_temperaturePlot->graph(2)->data()->clear();
-    m_temperaturePlot->graph(3)->data()->clear();
-    m_pressurePlot->graph(0)->data()->clear();
-    m_pressurePlot->graph(1)->data()->clear();
+    // 重置时间基准 - 确保新的数据采集从0开始
+    m_startTime = QDateTime::currentMSecsSinceEpoch();
+    qDebug() << "时间基准已重置，新的起始时间戳:" << m_startTime;
 
-    // 重绘图表
-    m_rpmPlot->replot();
-    m_throttlePlot->replot();
-    m_temperaturePlot->replot();
-    m_pressurePlot->replot();
+    // 安全清除图表显示 - 添加空指针检查
+    if (m_rpmPlot && m_rpmPlot->graph(0)) {
+        m_rpmPlot->graph(0)->data()->clear();
+    }
+    if (m_throttlePlot && m_throttlePlot->graph(0)) {
+        m_throttlePlot->graph(0)->data()->clear();
+    }
+    if (m_temperaturePlot) {
+        for (int i = 0; i < m_temperaturePlot->graphCount(); ++i) {
+            if (m_temperaturePlot->graph(i)) {
+                m_temperaturePlot->graph(i)->data()->clear();
+            }
+        }
+    }
+    if (m_pressurePlot) {
+        for (int i = 0; i < m_pressurePlot->graphCount(); ++i) {
+            if (m_pressurePlot->graph(i)) {
+                m_pressurePlot->graph(i)->data()->clear();
+            }
+        }
+    }
 
-    qDebug() << "所有图表数据已清除并重绘";
+    // 重置坐标轴范围，避免显示异常
+    if (m_rpmPlot) {
+        m_rpmPlot->xAxis->setRange(0, 60);
+        m_rpmPlot->yAxis->setRange(0, 10000);
+    }
+    if (m_throttlePlot) {
+        m_throttlePlot->xAxis->setRange(0, 60);
+        m_throttlePlot->yAxis->setRange(0, 100);
+    }
+    if (m_temperaturePlot) {
+        m_temperaturePlot->xAxis->setRange(0, 60);
+        m_temperaturePlot->yAxis->setRange(0, 200);
+    }
+    if (m_pressurePlot) {
+        m_pressurePlot->xAxis->setRange(0, 60);
+        m_pressurePlot->yAxis->setRange(0, 150);
+    }
+
+    // 使用异步重绘避免UI卡顿
+    QTimer::singleShot(0, [this]() {
+        if (m_rpmPlot) m_rpmPlot->replot(QCustomPlot::rpQueuedReplot);
+        if (m_throttlePlot) m_throttlePlot->replot(QCustomPlot::rpQueuedReplot);
+        if (m_temperaturePlot) m_temperaturePlot->replot(QCustomPlot::rpQueuedReplot);
+        if (m_pressurePlot) m_pressurePlot->replot(QCustomPlot::rpQueuedReplot);
+        qDebug() << "所有图表异步重绘完成";
+    });
+
+    qDebug() << "所有图表数据已清除，时间基准已重置";
+}
+
+// 检查传输停止条件 - 当ECU返回的飞行指令状态与地面站当前指令匹配时停止传输
+void MainWindow::checkTransmissionStopCondition(FlightCommand receivedCmd)
+{
+    // 检查ECU返回的飞行指令状态是否与地面站当前发送的指令匹配
+    if (receivedCmd == m_currentFlightCommand) {
+        // 状态匹配，自动停止传输
+        m_autoStopTransmission = true;
+
+        // 停止传输线程
+        if (m_isTransmitting) {
+            qDebug() << "状态匹配，自动停止传输线程...";
+            m_transmissionThread->stopTransmission();
+            m_isTransmitting = false;
+        }
+
+        QString cmdName;
+        switch (receivedCmd) {
+            case CMD_START:  cmdName = "启动"; break;
+            case CMD_STOP:   cmdName = "停机"; break;
+            case CMD_IDLE:   cmdName = "怠速"; break;
+            case CMD_FLIGHT: cmdName = "飞行"; break;
+            default:         cmdName = "未知"; break;
+        }
+
+        qDebug() << "地面控制站：ECU状态匹配检测 - 接收到指令" << QString::number(static_cast<int>(receivedCmd), 16)
+                 << "与当前发送指令" << QString::number(static_cast<int>(m_currentFlightCommand), 16) << "匹配，自动停止传输";
+
+        addToHistory(QString("[%1] 状态匹配：ECU已确认%2指令，自动停止传输")
+                    .arg(QDateTime::currentDateTime().toString("hh:mm:ss"))
+                    .arg(cmdName));
+    } else {
+        // 状态不匹配，继续传输
+        static int mismatchCount = 0;
+        if (++mismatchCount % 20 == 0) { // 每20次不匹配输出一次调试信息
+            qDebug() << "地面控制站：ECU状态不匹配 - 接收到指令" << QString::number(static_cast<int>(receivedCmd), 16)
+                     << "，当前发送指令" << QString::number(static_cast<int>(m_currentFlightCommand), 16) << "，继续传输";
+        }
+    }
 }
 
 // 线程健康监控函数 - 性能优化版本
@@ -1577,6 +1962,58 @@ void MainWindow::activateFlightLED(FlightCommand cmd)
     qDebug() << "地面控制站：飞行状态切换完成，当前状态:" << QString::number(static_cast<int>(cmd), 16).toUpper();
 }
 
+// 激活接收到的飞行指令LED（新增）
+void MainWindow::activateReceivedFlightLED(FlightCommand cmd)
+{
+    // 首先关闭所有接收飞行状态指示灯
+    setLEDStatus(m_rxTakeoffLED, false);
+    setLEDStatus(m_rxLandLED, false);
+    setLEDStatus(m_rxHoverLED, false);
+    setLEDStatus(m_rxReturnLED, false);
+
+    // 停止所有接收飞行状态LED定时器
+    m_rxTakeoffLEDTimer->stop();
+    m_rxLandLEDTimer->stop();
+    m_rxHoverLEDTimer->stop();
+    m_rxReturnLEDTimer->stop();
+
+    // 根据接收到的指令激活对应的状态指示灯（持续点亮）
+    QString cmdName;
+    switch (cmd) {
+        case CMD_START:         // 0x04 - 启动
+            setLEDStatus(m_rxTakeoffLED, true);
+            cmdName = "启动";
+            qDebug() << "地面控制站：接收启动指示灯激活并保持常亮状态";
+            break;
+        case CMD_STOP:          // 0x00 - 停机
+            setLEDStatus(m_rxLandLED, true);
+            cmdName = "停机";
+            qDebug() << "地面控制站：接收停机指示灯激活并保持常亮状态";
+            break;
+        case CMD_IDLE:          // 0x05 - 怠速
+            setLEDStatus(m_rxHoverLED, true);
+            cmdName = "怠速";
+            qDebug() << "地面控制站：接收怠速指示灯激活并保持常亮状态";
+            break;
+        case CMD_FLIGHT:        // 0x08 - 飞行油门控制
+            setLEDStatus(m_rxReturnLED, true);
+            cmdName = "飞行";
+            qDebug() << "地面控制站：接收飞行指示灯激活并保持常亮状态";
+            break;
+        default:
+            cmdName = "未知";
+            qDebug() << "地面控制站：接收到未知飞行指令，所有接收状态指示灯关闭";
+            break;
+    }
+
+    // 更新接收记录标签
+    m_lastReceivedLabel->setText(QString("最后接收: %1 (%2)")
+                                .arg(cmdName)
+                                .arg(QDateTime::currentDateTime().toString("hh:mm:ss")));
+
+    qDebug() << "地面控制站：接收飞行状态切换完成，接收状态:" << QString::number(static_cast<int>(cmd), 16).toUpper();
+}
+
 void MainWindow::updateCommStatusLED(bool connected, bool receiving)
 {
     QString commLEDStyleRed =
@@ -1622,6 +2059,39 @@ void MainWindow::updateCommStatusLED(bool connected, bool receiving)
     }
 }
 
+// 数据接收闪烁指示（新增）
+void MainWindow::blinkRxDataLED()
+{
+    // 闪烁一次：点亮200ms后熄灭
+    setLEDStatus(m_rxDataLED, true);
+    m_rxDataBlinkTimer->start(200);
+}
+
+// 传输闪烁指示（新增）
+void MainWindow::blinkTransmissionLED()
+{
+    // 闪烁一次：点亮200ms后熄灭
+    setLEDStatus(m_commStatusLED, true);
+    m_transmissionBlinkTimer->start(200);
+}
+
+// 更新传输记录（新增）
+void MainWindow::updateTransmissionRecord(FlightCommand cmd)
+{
+    QString cmdName;
+    switch (cmd) {
+        case CMD_START:  cmdName = "启动"; break;
+        case CMD_STOP:   cmdName = "停机"; break;
+        case CMD_IDLE:   cmdName = "怠速"; break;
+        case CMD_FLIGHT: cmdName = "飞行"; break;
+        default:         cmdName = "未知"; break;
+    }
+
+    m_lastTransmissionLabel->setText(QString("最后发送: %1 (%2)")
+                                    .arg(cmdName)
+                                    .arg(QDateTime::currentDateTime().toString("hh:mm:ss")));
+}
+
 // LED定时器槽函数（已废弃：改为状态保持逻辑，不再自动恢复）
 void MainWindow::onTakeoffLEDTimeout()
 {
@@ -1645,6 +2115,41 @@ void MainWindow::onReturnLEDTimeout()
 {
     // 不再自动关闭指示灯，状态由新指令切换时控制
     qDebug() << "地面控制站：飞行指示灯定时器触发（已废弃，状态保持模式）";
+}
+
+// 新增接收LED定时器槽函数
+void MainWindow::onRxTakeoffLEDTimeout()
+{
+    qDebug() << "地面控制站：接收启动指示灯定时器触发（状态保持模式）";
+}
+
+void MainWindow::onRxLandLEDTimeout()
+{
+    qDebug() << "地面控制站：接收停机指示灯定时器触发（状态保持模式）";
+}
+
+void MainWindow::onRxHoverLEDTimeout()
+{
+    qDebug() << "地面控制站：接收怠速指示灯定时器触发（状态保持模式）";
+}
+
+void MainWindow::onRxReturnLEDTimeout()
+{
+    qDebug() << "地面控制站：接收飞行指示灯定时器触发（状态保持模式）";
+}
+
+void MainWindow::onRxDataBlink()
+{
+    // 数据接收闪烁结束，熄灭LED
+    setLEDStatus(m_rxDataLED, false);
+    qDebug() << "地面控制站：数据接收闪烁结束";
+}
+
+void MainWindow::onTransmissionBlink()
+{
+    // 传输闪烁结束，恢复通信状态LED
+    updateCommStatusLED(SerialPortManager::instance().isConnected(), m_isReceivingData);
+    qDebug() << "地面控制站：传输闪烁结束，恢复通信状态";
 }
 
 // DataTransmissionThread 实现 - 专门处理GS→ECU指令发送

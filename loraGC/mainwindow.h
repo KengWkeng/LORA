@@ -195,6 +195,14 @@ struct SensorData {
 
 #pragma pack(pop)
 
+// 传输记录结构 - 用于记录飞行指令发送
+struct TransmissionRecord {
+    quint64 timestamp;          // 时间戳
+    FlightCommand command;      // 发送的飞行指令
+    QString commandName;        // 指令名称
+    QString systemTime;         // 系统时间字符串
+};
+
 // 数据存储线程类 - 专门处理文件I/O操作
 class DataStorageThread : public QThread {
     Q_OBJECT
@@ -206,6 +214,7 @@ public:
     void startRecording(const QString &fileName);
     void stopRecording();
     void addDataToQueue(const SensorData &data);
+    void addTransmissionRecord(FlightCommand cmd); // 新增：添加传输记录
 
 protected:
     void run() override;
@@ -222,13 +231,22 @@ private:
     bool m_recording;
     QString m_fileName;
     QQueue<SensorData> m_dataQueue;
+    QQueue<TransmissionRecord> m_transmissionQueue; // 新增：传输记录队列
     QTextStream *m_csvStream;
     QFile *m_csvFile;
 
+    // 自动保存机制
+    QElapsedTimer m_autoSaveTimer; // 自动保存定时器
+    int m_autoSaveInterval; // 自动保存间隔（毫秒）
+    int m_pendingWrites; // 待写入记录数
+
     void processDataQueue();
+    void processTransmissionQueue(); // 新增：处理传输记录队列
     void writeDataToCSV(const SensorData &data);
+    void writeTransmissionToCSV(const TransmissionRecord &record); // 新增：写入传输记录
     void openCSVFile();
     void closeCSVFile();
+    void autoSaveCheck(); // 新增：自动保存检查
 };
 
 // 数据采集线程类 - 专门处理ECU→GS数据接收
@@ -322,6 +340,14 @@ private slots:
     void onHoverLEDTimeout();
     void onReturnLEDTimeout();
 
+    // 新增接收LED相关槽函数
+    void onRxTakeoffLEDTimeout();
+    void onRxLandLEDTimeout();
+    void onRxHoverLEDTimeout();
+    void onRxReturnLEDTimeout();
+    void onRxDataBlink(); // 数据接收闪烁
+    void onTransmissionBlink(); // 传输闪烁
+
     // 数据存储线程相关槽函数
     void onRecordingStarted(const QString &fileName);
     void onRecordingStopped();
@@ -350,22 +376,45 @@ private:
     QLabel *m_flightStatus;
     QTextEdit *m_dataHistory;
 
-    // 飞行状态指示灯
+    // 发送飞行状态指示灯（原有的）
     QLabel *m_takeoffLED;
     QLabel *m_landLED;
     QLabel *m_hoverLED;
     QLabel *m_returnLED;
     QLabel *m_commStatusLED;
 
-    // 指示灯定时器
+    // 接收飞行状态指示灯（新增）
+    QLabel *m_rxTakeoffLED;
+    QLabel *m_rxLandLED;
+    QLabel *m_rxHoverLED;
+    QLabel *m_rxReturnLED;
+    QLabel *m_rxDataLED; // 数据接收闪烁指示灯
+
+    // 传输记录标签（新增）
+    QLabel *m_lastTransmissionLabel;
+    QLabel *m_lastReceivedLabel;
+
+    // 发送指示灯定时器
     QTimer *m_takeoffLEDTimer;
     QTimer *m_landLEDTimer;
     QTimer *m_hoverLEDTimer;
     QTimer *m_returnLEDTimer;
 
+    // 接收指示灯定时器（新增）
+    QTimer *m_rxTakeoffLEDTimer;
+    QTimer *m_rxLandLEDTimer;
+    QTimer *m_rxHoverLEDTimer;
+    QTimer *m_rxReturnLEDTimer;
+    QTimer *m_rxDataBlinkTimer; // 数据接收闪烁定时器
+    QTimer *m_transmissionBlinkTimer; // 传输闪烁定时器
+
     // 数据采集控制
     QPushButton *m_dataCollectionButton;
     bool m_isCollecting;
+
+    // 传输控制 - 传输状态管理
+    bool m_isTransmitting;
+    bool m_autoStopTransmission; // 自动停止传输标志
 
     // 图表
     QCustomPlot *m_rpmPlot;
@@ -383,6 +432,7 @@ private:
     // 通信状态监控
     QElapsedTimer m_lastDataReceivedTimer; // 最后接收数据时间
     bool m_isReceivingData; // 当前是否正在接收数据
+    qint64 m_startTime; // 数据采集开始时间戳，用于时间基准重置
 
     // 数据存储 - 使用互斥锁保护的线程安全数据缓冲区
     QMutex m_dataBufferMutex;
@@ -396,6 +446,10 @@ private:
     QVector<double> m_fuelPressureData;
     QVector<double> m_intakePressureData;
 
+    // 新增：状态保护互斥锁
+    QMutex m_stateMutex; // 保护应用程序状态变量
+    QMutex m_uiUpdateMutex; // 保护UI更新操作
+
     // 当前飞行状态 - 用于状态指示灯持续显示
     FlightCommand m_currentFlightCommand;
 
@@ -408,8 +462,13 @@ private:
     void addToHistory(const QString &message);
     void setLEDStatus(QLabel *led, bool active);
     void activateFlightLED(FlightCommand cmd);
+    void activateReceivedFlightLED(FlightCommand cmd); // 新增：激活接收到的飞行指令LED
     void updateCommStatusLED(bool connected, bool receiving);
     void clearAllPlots(); // 清除所有图表数据的新函数
+    void checkTransmissionStopCondition(FlightCommand receivedCmd); // 检查传输停止条件
+    void blinkRxDataLED(); // 新增：数据接收闪烁
+    void blinkTransmissionLED(); // 新增：传输闪烁
+    void updateTransmissionRecord(FlightCommand cmd); // 新增：更新传输记录
 };
 
 #endif // MAINWINDOW_H

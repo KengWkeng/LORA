@@ -772,3 +772,134 @@
 3. ✅ 线程间资源竞争问题解决
 4. ✅ 详细的调试和监控信息可用
 5. ✅ 系统整体稳定性和性能提升
+
+## Qt6 C++ LORA地面站和ECU模拟器优化完成
+
+### 7. 修改地面站传输控制逻辑
+- ✅ **移除默认自动循环传输行为**:
+  - 程序初始化期间不自动启动传输
+  - 仅在用户点击传输按钮时开始循环传输
+  - 添加独立的传输控制按钮，与数据采集按钮分离
+  - 传输按钮初始状态禁用，需要先开始数据采集
+
+- ✅ **实现状态匹配停止传输机制**:
+  - 当接收到的ECU数据帧显示飞行指令状态与地面站当前指令状态匹配时自动停止传输
+  - 添加checkTransmissionStopCondition()函数检查状态匹配
+  - 实现m_autoStopTransmission标志防止重复停止
+  - 添加详细的状态匹配调试日志
+
+- ✅ **线程安全的启动/停止机制**:
+  - 使用QMutex保护传输状态变更操作
+  - 添加m_stateMutex和m_uiUpdateMutex互斥锁
+  - 实现线程安全的UI更新保护
+  - 详细的qDebug()日志记录传输状态切换过程
+
+### 8. 增强地面站状态指示灯LED功能
+- ✅ **新增接收LED组显示ECU数据实时飞行指令内容**:
+  - 添加m_rxTakeoffLED、m_rxLandLED、m_rxHoverLED、m_rxReturnLED接收状态指示灯
+  - 添加m_rxDataLED数据接收闪烁指示灯
+  - 实现activateReceivedFlightLED()函数激活接收到的飞行指令LED
+  - 接收LED持续点亮显示当前ECU状态
+
+- ✅ **接收LED每次接收ECU数据时闪烁一次**:
+  - 实现blinkRxDataLED()函数，每次接收数据时闪烁200ms
+  - 使用m_rxDataBlinkTimer单次定时器控制闪烁
+  - 在onDataReceived()函数中触发接收闪烁
+
+- ✅ **修改传输LED为每次传输闪烁一次**:
+  - 实现blinkTransmissionLED()函数，每次传输时闪烁200ms
+  - 使用m_transmissionBlinkTimer单次定时器控制闪烁
+  - 在commandSent信号槽中触发传输闪烁
+
+- ✅ **添加传输记录文本标签**:
+  - 添加m_lastTransmissionLabel和m_lastReceivedLabel显示最后发送和接收的指令
+  - 实现updateTransmissionRecord()函数更新传输记录
+  - 显示指令名称和时间戳，便于用户查看传输历史
+
+### 9. 实现/优化地面站数据存储
+- ✅ **将数据存储移至单独工作线程**:
+  - DataStorageThread已经是独立线程，进一步优化性能
+  - 添加传输记录队列m_transmissionQueue
+  - 实现processTransmissionQueue()函数处理传输记录
+
+- ✅ **添加传输记录到CSV文件**:
+  - 创建TransmissionRecord结构存储传输记录
+  - 实现addTransmissionRecord()函数添加传输记录到队列
+  - 实现writeTransmissionToCSV()函数写入传输记录
+  - CSV文件新增"记录类型"和"飞行指令"列
+
+- ✅ **实现定期自动保存和缓冲写入机制**:
+  - 添加m_autoSaveTimer和m_autoSaveInterval自动保存机制
+  - 实现autoSaveCheck()函数，5秒或100条记录时自动保存
+  - 添加m_pendingWrites计数器跟踪待写入记录数
+  - 使用缓冲写入提高性能，防止数据丢失
+
+### 10. 修改ECU模拟器状态指示灯
+- ✅ **添加新的LED组显示当前已发送的飞行命令内容**:
+  - 添加m_txTakeoffLED、m_txLandLED、m_txHoverLED、m_txReturnLED发送状态指示灯
+  - 实现activateSentFlightLED()函数激活已发送的飞行指令LED
+  - 发送LED持续点亮显示当前发送状态
+
+- ✅ **对接收到的地面站飞行命令变更请求使用闪烁LED指示**:
+  - 添加m_rxBlinkLED接收闪烁指示灯
+  - 实现blinkRxLED()函数，每次接收指令时闪烁200ms
+  - 使用m_rxBlinkTimer单次定时器控制闪烁
+
+- ✅ **添加最后收到飞行命令记录的文本标签**:
+  - 添加m_lastReceivedCommandLabel和m_lastSentCommandLabel
+  - 实现updateCommandRecord()函数更新指令记录
+  - 显示指令名称和时间戳，区分接收和发送记录
+
+### 11. 改进连接管理和清理
+- ✅ **修复发送/接收操作的析构函数和重启功能**:
+  - 增强MainWindow析构函数，添加线程等待超时机制
+  - 实现3秒等待超时，超时后强制终止线程
+  - 添加详细的线程停止调试日志
+
+- ✅ **优雅处理手动串行端口断开连接**:
+  - 重新设计onConnectButtonClicked()函数，添加线程安全清理
+  - 断开连接时先停止所有数据采集和传输
+  - 等待线程完全停止后再关闭串口
+  - 清除串口管理器对象，避免悬空指针
+
+- ✅ **修复重新开始数据采集时的图表重绘卡顿问题**:
+  - 增强clearAllPlots()函数，添加时间基准重置
+  - 使用异步重绘QTimer::singleShot避免UI卡顿
+  - 添加空指针检查，提高代码健壮性
+  - 重置坐标轴范围，避免显示异常
+
+### 12. 实现线程安全和资源管理
+- ✅ **为串口访问添加互斥保护**:
+  - 添加m_stateMutex保护应用程序状态变量
+  - 添加m_uiUpdateMutex保护UI更新操作
+  - 在所有状态变更函数中使用QMutexLocker
+  - 确保线程安全的状态切换
+
+- ✅ **确保UI在连接状态转换期间保持响应**:
+  - 使用互斥锁保护UI更新操作
+  - 实现异步UI更新机制
+  - 添加详细的状态切换调试日志
+  - 确保UI线程不被阻塞
+
+- ✅ **重新开始采集/发送时重新计算时间和清空重新绘图**:
+  - 在clearAllPlots()中重置m_startTime时间基准
+  - ECU模拟器重置m_waveformTime波形时间
+  - 使用异步重绘机制避免卡顿
+  - 重置坐标轴范围确保正确显示
+
+- ✅ **添加详细的qDebug()日志记录**:
+  - 所有状态切换函数添加详细的调试日志
+  - 包含线程ID、状态变化、时间戳等信息
+  - 使用"=== 开始/完成 ==="格式便于日志分析
+  - 添加中文注释说明线程安全机制
+
+## 编译状态
+- ✅ **loraGC地面站**: 传输控制逻辑优化完成，状态指示灯功能增强，数据存储优化，连接管理改进，线程安全实现
+- ✅ **loraECU模拟器**: 状态指示灯功能完善，连接管理改进，线程安全实现
+
+## 功能特点总结
+- ✅ **手动传输控制**: 用户完全控制传输开始/停止，支持状态匹配自动停止
+- ✅ **增强状态指示**: 发送和接收LED分离，闪烁指示活动，文本记录历史
+- ✅ **强化数据存储**: 传输记录集成，自动保存机制，缓冲写入防丢失
+- ✅ **改进连接管理**: 线程安全清理，优雅断开连接，防止崩溃卡顿
+- ✅ **线程安全保护**: 互斥锁保护，异步UI更新，详细调试日志

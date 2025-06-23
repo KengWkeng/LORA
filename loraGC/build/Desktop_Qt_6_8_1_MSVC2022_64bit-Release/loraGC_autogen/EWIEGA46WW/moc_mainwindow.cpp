@@ -498,6 +498,12 @@ static constexpr auto qt_meta_stringdata_ZN10MainWindowE = QtMocHelpers::stringD
     "onLandLEDTimeout",
     "onHoverLEDTimeout",
     "onReturnLEDTimeout",
+    "onRxTakeoffLEDTimeout",
+    "onRxLandLEDTimeout",
+    "onRxHoverLEDTimeout",
+    "onRxReturnLEDTimeout",
+    "onRxDataBlink",
+    "onTransmissionBlink",
     "onRecordingStarted",
     "fileName",
     "onRecordingStopped",
@@ -517,7 +523,7 @@ Q_CONSTINIT static const uint qt_meta_data_ZN10MainWindowE[] = {
       12,       // revision
        0,       // classname
        0,    0, // classinfo
-      16,   14, // methods
+      22,   14, // methods
        0,    0, // properties
        0,    0, // enums/sets
        0,    0, // constructors
@@ -525,22 +531,28 @@ Q_CONSTINIT static const uint qt_meta_data_ZN10MainWindowE[] = {
        0,       // signalCount
 
  // slots: name, argc, parameters, tag, flags, initial metatype offsets
-       1,    0,  110,    2, 0x08,    1 /* Private */,
-       3,    0,  111,    2, 0x08,    2 /* Private */,
-       4,    0,  112,    2, 0x08,    3 /* Private */,
-       5,    0,  113,    2, 0x08,    4 /* Private */,
-       6,    1,  114,    2, 0x08,    5 /* Private */,
-       9,    1,  117,    2, 0x08,    7 /* Private */,
-      10,    0,  120,    2, 0x08,    9 /* Private */,
-      11,    0,  121,    2, 0x08,   10 /* Private */,
-      12,    0,  122,    2, 0x08,   11 /* Private */,
-      13,    0,  123,    2, 0x08,   12 /* Private */,
-      14,    0,  124,    2, 0x08,   13 /* Private */,
-      15,    1,  125,    2, 0x08,   14 /* Private */,
-      17,    0,  128,    2, 0x08,   16 /* Private */,
-      18,    1,  129,    2, 0x08,   17 /* Private */,
-      20,    1,  132,    2, 0x08,   19 /* Private */,
-      22,    0,  135,    2, 0x08,   21 /* Private */,
+       1,    0,  146,    2, 0x08,    1 /* Private */,
+       3,    0,  147,    2, 0x08,    2 /* Private */,
+       4,    0,  148,    2, 0x08,    3 /* Private */,
+       5,    0,  149,    2, 0x08,    4 /* Private */,
+       6,    1,  150,    2, 0x08,    5 /* Private */,
+       9,    1,  153,    2, 0x08,    7 /* Private */,
+      10,    0,  156,    2, 0x08,    9 /* Private */,
+      11,    0,  157,    2, 0x08,   10 /* Private */,
+      12,    0,  158,    2, 0x08,   11 /* Private */,
+      13,    0,  159,    2, 0x08,   12 /* Private */,
+      14,    0,  160,    2, 0x08,   13 /* Private */,
+      15,    0,  161,    2, 0x08,   14 /* Private */,
+      16,    0,  162,    2, 0x08,   15 /* Private */,
+      17,    0,  163,    2, 0x08,   16 /* Private */,
+      18,    0,  164,    2, 0x08,   17 /* Private */,
+      19,    0,  165,    2, 0x08,   18 /* Private */,
+      20,    0,  166,    2, 0x08,   19 /* Private */,
+      21,    1,  167,    2, 0x08,   20 /* Private */,
+      23,    0,  170,    2, 0x08,   22 /* Private */,
+      24,    1,  171,    2, 0x08,   23 /* Private */,
+      26,    1,  174,    2, 0x08,   25 /* Private */,
+      28,    0,  177,    2, 0x08,   27 /* Private */,
 
  // slots: parameters
     QMetaType::Void,
@@ -554,10 +566,16 @@ Q_CONSTINIT static const uint qt_meta_data_ZN10MainWindowE[] = {
     QMetaType::Void,
     QMetaType::Void,
     QMetaType::Void,
-    QMetaType::Void, QMetaType::QString,   16,
     QMetaType::Void,
-    QMetaType::Void, QMetaType::QString,   19,
-    QMetaType::Void, QMetaType::Bool,   21,
+    QMetaType::Void,
+    QMetaType::Void,
+    QMetaType::Void,
+    QMetaType::Void,
+    QMetaType::Void,
+    QMetaType::Void, QMetaType::QString,   22,
+    QMetaType::Void,
+    QMetaType::Void, QMetaType::QString,   25,
+    QMetaType::Void, QMetaType::Bool,   27,
     QMetaType::Void,
 
        0        // eod
@@ -596,6 +614,18 @@ Q_CONSTINIT const QMetaObject MainWindow::staticMetaObject = { {
         QtPrivate::TypeAndForceComplete<void, std::false_type>,
         // method 'onReturnLEDTimeout'
         QtPrivate::TypeAndForceComplete<void, std::false_type>,
+        // method 'onRxTakeoffLEDTimeout'
+        QtPrivate::TypeAndForceComplete<void, std::false_type>,
+        // method 'onRxLandLEDTimeout'
+        QtPrivate::TypeAndForceComplete<void, std::false_type>,
+        // method 'onRxHoverLEDTimeout'
+        QtPrivate::TypeAndForceComplete<void, std::false_type>,
+        // method 'onRxReturnLEDTimeout'
+        QtPrivate::TypeAndForceComplete<void, std::false_type>,
+        // method 'onRxDataBlink'
+        QtPrivate::TypeAndForceComplete<void, std::false_type>,
+        // method 'onTransmissionBlink'
+        QtPrivate::TypeAndForceComplete<void, std::false_type>,
         // method 'onRecordingStarted'
         QtPrivate::TypeAndForceComplete<void, std::false_type>,
         QtPrivate::TypeAndForceComplete<const QString &, std::false_type>,
@@ -629,11 +659,17 @@ void MainWindow::qt_static_metacall(QObject *_o, QMetaObject::Call _c, int _id, 
         case 8: _t->onLandLEDTimeout(); break;
         case 9: _t->onHoverLEDTimeout(); break;
         case 10: _t->onReturnLEDTimeout(); break;
-        case 11: _t->onRecordingStarted((*reinterpret_cast< std::add_pointer_t<QString>>(_a[1]))); break;
-        case 12: _t->onRecordingStopped(); break;
-        case 13: _t->onRecordingError((*reinterpret_cast< std::add_pointer_t<QString>>(_a[1]))); break;
-        case 14: _t->onCommunicationStatusChanged((*reinterpret_cast< std::add_pointer_t<bool>>(_a[1]))); break;
-        case 15: _t->monitorThreadHealth(); break;
+        case 11: _t->onRxTakeoffLEDTimeout(); break;
+        case 12: _t->onRxLandLEDTimeout(); break;
+        case 13: _t->onRxHoverLEDTimeout(); break;
+        case 14: _t->onRxReturnLEDTimeout(); break;
+        case 15: _t->onRxDataBlink(); break;
+        case 16: _t->onTransmissionBlink(); break;
+        case 17: _t->onRecordingStarted((*reinterpret_cast< std::add_pointer_t<QString>>(_a[1]))); break;
+        case 18: _t->onRecordingStopped(); break;
+        case 19: _t->onRecordingError((*reinterpret_cast< std::add_pointer_t<QString>>(_a[1]))); break;
+        case 20: _t->onCommunicationStatusChanged((*reinterpret_cast< std::add_pointer_t<bool>>(_a[1]))); break;
+        case 21: _t->monitorThreadHealth(); break;
         default: ;
         }
     }
@@ -658,14 +694,14 @@ int MainWindow::qt_metacall(QMetaObject::Call _c, int _id, void **_a)
     if (_id < 0)
         return _id;
     if (_c == QMetaObject::InvokeMetaMethod) {
-        if (_id < 16)
+        if (_id < 22)
             qt_static_metacall(this, _c, _id, _a);
-        _id -= 16;
+        _id -= 22;
     }
     if (_c == QMetaObject::RegisterMethodArgumentMetaType) {
-        if (_id < 16)
+        if (_id < 22)
             *reinterpret_cast<QMetaType *>(_a[0]) = QMetaType();
-        _id -= 16;
+        _id -= 22;
     }
     return _id;
 }

@@ -190,7 +190,13 @@ private slots:
     void onLandLEDTimeout();
     void onHoverLEDTimeout();
     void onReturnLEDTimeout();
-    // onTransmissionBlink函数已移除 - 不再使用传输闪烁功能
+
+    // 新增发送LED相关槽函数
+    void onTxTakeoffLEDTimeout();
+    void onTxLandLEDTimeout();
+    void onTxHoverLEDTimeout();
+    void onTxReturnLEDTimeout();
+    void onRxBlink(); // 接收闪烁
 
 private:
     Ui::MainWindow *ui;
@@ -245,19 +251,37 @@ private:
     QLabel *m_flightStatus;
     QTextEdit *m_dataHistory;
 
-    // 飞行状态指示灯
+    // 接收飞行状态指示灯（原有的，显示接收到的指令）
     QLabel *m_takeoffLED;
     QLabel *m_landLED;
     QLabel *m_hoverLED;
     QLabel *m_returnLED;
     QLabel *m_transmissionLED;
 
-    // 指示灯定时器
+    // 发送飞行状态指示灯（新增，显示当前已发送的指令）
+    QLabel *m_txTakeoffLED;
+    QLabel *m_txLandLED;
+    QLabel *m_txHoverLED;
+    QLabel *m_txReturnLED;
+    QLabel *m_rxBlinkLED; // 接收闪烁指示灯
+
+    // 指令记录标签（新增）
+    QLabel *m_lastReceivedCommandLabel;
+    QLabel *m_lastSentCommandLabel;
+
+    // 接收指示灯定时器
     QTimer *m_takeoffLEDTimer;
     QTimer *m_landLEDTimer;
     QTimer *m_hoverLEDTimer;
     QTimer *m_returnLEDTimer;
     QTimer *m_transmissionBlinkTimer;
+
+    // 发送指示灯定时器（新增）
+    QTimer *m_txTakeoffLEDTimer;
+    QTimer *m_txLandLEDTimer;
+    QTimer *m_txHoverLEDTimer;
+    QTimer *m_txReturnLEDTimer;
+    QTimer *m_rxBlinkTimer; // 接收闪烁定时器
 
     // 图表
     QCustomPlot *m_rpmPlot;
@@ -297,6 +321,10 @@ private:
     QVector<double> m_fuelPressureData;
     QVector<double> m_intakePressureData;
 
+    // 新增：状态保护互斥锁
+    QMutex m_stateMutex; // 保护应用程序状态变量
+    QMutex m_uiUpdateMutex; // 保护UI更新操作
+
     void setupUI();
     void setupSerialPort();
     void setupPlots();
@@ -308,9 +336,12 @@ private:
     double generateWaveformValue(double time, double frequency, int amplitude, int offset, WaveformType type);
     void setLEDStatus(QLabel *led, bool active);
     void activateFlightLED(FlightCommand cmd);
+    void activateSentFlightLED(FlightCommand cmd); // 新增：激活已发送的飞行指令LED
     void updateCommStatusLED(bool connected, bool receiving);
     void clearAllPlots(); // 清除所有图表数据的新函数
     void monitorThreadHealth(); // 监控线程健康状态的新函数
+    void blinkRxLED(); // 新增：接收闪烁
+    void updateCommandRecord(FlightCommand cmd, bool isReceived); // 新增：更新指令记录
 };
 
 #endif // MAINWINDOW_H
