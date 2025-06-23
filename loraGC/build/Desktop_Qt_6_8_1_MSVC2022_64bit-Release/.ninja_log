@@ -32,3 +32,11 @@
 796	4722	7723621613939647	CMakeFiles/loraGC.dir/mainwindow.cpp.obj	81c5b39a42a763b0
 791	5926	7723621613889646	CMakeFiles/loraGC.dir/loraGC_autogen/mocs_compilation.cpp.obj	2645dee5268c5060
 5926	6049	7723621665239025	loraGC.exe	9d0db61aaa67baa7
+20	779	7723816767705444	loraGC_autogen/timestamp	d6424d3c5c93a43e
+20	779	7723816767705444	loraGC_autogen/mocs_compilation.cpp	d6424d3c5c93a43e
+20	779	7723816767705444	C:/Users/80911/Documents/QT/LORA/loraGC/build/Desktop_Qt_6_8_1_MSVC2022_64bit-Release/loraGC_autogen/timestamp	d6424d3c5c93a43e
+20	779	7723816767705444	C:/Users/80911/Documents/QT/LORA/loraGC/build/Desktop_Qt_6_8_1_MSVC2022_64bit-Release/loraGC_autogen/mocs_compilation.cpp	d6424d3c5c93a43e
+783	4294	7723816768325449	CMakeFiles/loraGC.dir/main.cpp.obj	3ba7f6db5225c180
+785	4771	7723816768345439	CMakeFiles/loraGC.dir/mainwindow.cpp.obj	81c5b39a42a763b0
+780	6044	7723816768295437	CMakeFiles/loraGC.dir/loraGC_autogen/mocs_compilation.cpp.obj	2645dee5268c5060
+6044	6168	7723816820942252	loraGC.exe	9d0db61aaa67baa7

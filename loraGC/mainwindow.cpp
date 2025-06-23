@@ -627,6 +627,9 @@ MainWindow::MainWindow(QWidget *parent)
     , m_isCollecting(false)
     , m_isTransmitting(false) // 初始化传输状态
     , m_autoStopTransmission(false) // 初始化自动停止标志
+    , m_manualTransmissionMode(false) // 初始化手动传输模式
+    , m_pendingCommand(CMD_STOP) // 初始化待发送指令
+    , m_commandTransmissionActive(false) // 初始化指令传输状态
     , m_dataThread(nullptr)
     , m_storageThread(nullptr)
     , m_currentFlightCommand(CMD_STOP) // 初始状态为停机
@@ -1290,6 +1293,13 @@ void MainWindow::onFlightCommandClicked()
     QPushButton *button = qobject_cast<QPushButton*>(sender());
     if (!button) return;
 
+    // 检查是否已开始数据采集
+    if (!m_isCollecting) {
+        qDebug() << "地面控制站：错误，请先开始数据采集";
+        addToHistory("错误: 请先点击'开始采集'按钮");
+        return;
+    }
+
     FlightCommand cmd;
     QString cmdName;
 
@@ -1309,14 +1319,12 @@ void MainWindow::onFlightCommandClicked()
         return;
     }
 
-    sendFlightCommand(cmd);
-    m_flightStatus->setText(QString("状态: %1指令已发送").arg(cmdName));
-    addToHistory(QString("[%1] 发送%2指令").arg(QDateTime::currentDateTime().toString("hh:mm:ss")).arg(cmdName));
+    // 开始手动指令传输
+    startManualCommandTransmission(cmd);
+    m_flightStatus->setText(QString("状态: 正在发送%1指令...").arg(cmdName));
+    addToHistory(QString("[%1] 开始发送%2指令，等待ECU确认").arg(QDateTime::currentDateTime().toString("hh:mm:ss")).arg(cmdName));
 
-    // 注意：飞行状态指示灯将在DataTransmissionThread实际发送指令时通过commandSent信号更新
-    // 这确保指示灯状态与实际发送的指令完全同步，而不是基于按钮点击
-
-    qDebug() << "地面控制站：发送飞行指令:" << cmdName << "(0x" << QString::number(static_cast<int>(cmd), 16).toUpper() << ")";
+    qDebug() << "地面控制站：开始手动发送飞行指令:" << cmdName << "(0x" << QString::number(static_cast<int>(cmd), 16).toUpper() << ")";
 }
 
 void MainWindow::onDataCollectionToggled()
@@ -1369,13 +1377,9 @@ void MainWindow::onDataCollectionToggled()
         qDebug() << "启动数据存储线程，文件名:" << fileName;
         m_storageThread->startRecording(fileName);
 
-        // 启动数据传输线程建立通信连接，但不自动发送指令
-        qDebug() << "启动数据传输线程建立通信连接...";
-        m_transmissionThread->startTransmission();
-        m_isTransmitting = true; // 标记传输线程已启动，但不循环发送指令
-
-        qDebug() << "数据采集已开始，通信连接已建立，等待用户手动发送指令 - 主线程ID:" << QThread::currentThreadId();
-        addToHistory(QString("[%1] 数据采集已开始，通信连接已建立，可点击飞行指令按钮发送指令").arg(QDateTime::currentDateTime().toString("hh:mm:ss")));
+        // 不再自动启动传输线程 - 改为手动控制模式
+        qDebug() << "数据采集已开始，进入手动传输控制模式，等待用户点击飞行指令按钮 - 主线程ID:" << QThread::currentThreadId();
+        addToHistory(QString("[%1] 数据采集已开始，进入手动传输控制模式，点击飞行指令按钮开始发送指令").arg(QDateTime::currentDateTime().toString("hh:mm:ss")));
 
     } else {
         // 停止数据采集
@@ -1390,6 +1394,12 @@ void MainWindow::onDataCollectionToggled()
             QMutexLocker uiLock(&m_uiUpdateMutex);
             m_dataCollectionButton->setText("开始采集");
             qDebug() << "UI已更新：按钮文本改为'开始采集'";
+        }
+
+        // 停止手动传输（如果激活）
+        if (m_commandTransmissionActive) {
+            qDebug() << "停止手动指令传输...";
+            stopManualCommandTransmission();
         }
 
         // 停止传输线程
@@ -1468,8 +1478,8 @@ void MainWindow::onDataReceived(const SensorData &data)
     // 更新通信状态指示灯
     updateCommStatusLED(true, true);
 
-    // 检查传输停止条件 - 当ECU返回的飞行指令状态与地面站当前指令匹配时
-    if (m_isTransmitting && !m_autoStopTransmission) {
+    // 检查传输停止条件 - 只在手动传输模式下检查
+    if (m_commandTransmissionActive && !m_autoStopTransmission) {
         checkTransmissionStopCondition(data.currentCommand);
     }
 
@@ -1750,17 +1760,15 @@ void MainWindow::clearAllPlots()
 // 检查传输停止条件 - 当ECU返回的飞行指令状态与地面站当前指令匹配时停止传输
 void MainWindow::checkTransmissionStopCondition(FlightCommand receivedCmd)
 {
+    // 只有在手动传输模式且有指令正在传输时才检查停止条件
+    if (!m_commandTransmissionActive) {
+        return;
+    }
+
     // 检查ECU返回的飞行指令状态是否与地面站当前发送的指令匹配
     if (receivedCmd == m_currentFlightCommand) {
-        // 状态匹配，自动停止传输
+        // 状态匹配，自动停止手动传输
         m_autoStopTransmission = true;
-
-        // 停止传输线程
-        if (m_isTransmitting) {
-            qDebug() << "状态匹配，自动停止传输线程...";
-            m_transmissionThread->stopTransmission();
-            m_isTransmitting = false;
-        }
 
         QString cmdName;
         switch (receivedCmd) {
@@ -1777,6 +1785,9 @@ void MainWindow::checkTransmissionStopCondition(FlightCommand receivedCmd)
         addToHistory(QString("[%1] 状态匹配：ECU已确认%2指令，自动停止传输")
                     .arg(QDateTime::currentDateTime().toString("hh:mm:ss"))
                     .arg(cmdName));
+
+        // 停止手动传输
+        stopManualCommandTransmission();
     } else {
         // 状态不匹配，继续传输
         static int mismatchCount = 0;
@@ -2059,20 +2070,36 @@ void MainWindow::updateCommStatusLED(bool connected, bool receiving)
     }
 }
 
-// 数据接收闪烁指示（新增）
+// 数据接收闪烁指示（新增）- 事件驱动的单次闪烁
 void MainWindow::blinkRxDataLED()
 {
-    // 闪烁一次：点亮200ms后熄灭
+    // 每次数据接收事件闪烁一次：点亮150ms后熄灭
     setLEDStatus(m_rxDataLED, true);
-    m_rxDataBlinkTimer->start(200);
+    m_rxDataBlinkTimer->start(150); // 缩短闪烁时间，提高响应性
+
+    // 更新最后接收时间
+    m_lastDataReceivedTimer.restart();
 }
 
-// 传输闪烁指示（新增）
+// 传输闪烁指示（新增）- 事件驱动的单次闪烁
 void MainWindow::blinkTransmissionLED()
 {
-    // 闪烁一次：点亮200ms后熄灭
-    setLEDStatus(m_commStatusLED, true);
-    m_transmissionBlinkTimer->start(200);
+    // 每次数据发送事件闪烁一次：点亮150ms后熄灭
+    // 临时改变通信LED颜色表示发送事件
+    QString transmissionLEDStyle =
+        "QLabel {"
+        "    background-color: #00FFFF;" // 青色表示发送
+        "    border: 2px solid #00AAAA;"
+        "    border-radius: 10px;"
+        "    min-width: 16px;"
+        "    max-width: 16px;"
+        "    min-height: 16px;"
+        "    max-height: 16px;"
+        "    box-shadow: 0 0 10px #00FFFF;"
+        "}";
+
+    m_commStatusLED->setStyleSheet(transmissionLEDStyle);
+    m_transmissionBlinkTimer->start(150); // 缩短闪烁时间，提高响应性
 }
 
 // 更新传输记录（新增）
@@ -2090,6 +2117,68 @@ void MainWindow::updateTransmissionRecord(FlightCommand cmd)
     m_lastTransmissionLabel->setText(QString("最后发送: %1 (%2)")
                                     .arg(cmdName)
                                     .arg(QDateTime::currentDateTime().toString("hh:mm:ss")));
+}
+
+// 开始手动指令传输（新增）
+void MainWindow::startManualCommandTransmission(FlightCommand cmd)
+{
+    qDebug() << "地面控制站：开始手动指令传输 - " << QString::number(static_cast<int>(cmd), 16);
+
+    // 检查串口连接
+    if (!SerialPortManager::instance().isConnected()) {
+        qDebug() << "地面控制站：错误，串口未连接，无法发送指令";
+        addToHistory("错误: 串口未连接，无法发送指令");
+        return;
+    }
+
+    // 停止之前的传输（如果有）
+    if (m_commandTransmissionActive) {
+        stopManualCommandTransmission();
+    }
+
+    // 设置新的传输参数
+    m_pendingCommand = cmd;
+    m_currentFlightCommand = cmd;
+    m_commandTransmissionActive = true;
+    m_autoStopTransmission = false;
+
+    // 启动传输线程（如果尚未启动）
+    if (!m_isTransmitting) {
+        qDebug() << "地面控制站：启动传输线程...";
+        m_transmissionThread->startTransmission();
+        m_isTransmitting = true;
+    }
+
+    // 开始手动传输特定指令
+    m_transmissionThread->startManualTransmission(cmd);
+
+    qDebug() << "地面控制站：手动指令传输已启动，指令:" << QString::number(static_cast<int>(cmd), 16);
+}
+
+// 停止手动指令传输（新增）
+void MainWindow::stopManualCommandTransmission()
+{
+    qDebug() << "地面控制站：停止手动指令传输";
+
+    m_commandTransmissionActive = false;
+
+    if (m_transmissionThread) {
+        m_transmissionThread->stopManualTransmission();
+    }
+
+    QString cmdName;
+    switch (m_pendingCommand) {
+        case CMD_START:  cmdName = "启动"; break;
+        case CMD_STOP:   cmdName = "停机"; break;
+        case CMD_IDLE:   cmdName = "怠速"; break;
+        case CMD_FLIGHT: cmdName = "飞行"; break;
+        default:         cmdName = "未知"; break;
+    }
+
+    m_flightStatus->setText(QString("状态: %1指令传输完成").arg(cmdName));
+    addToHistory(QString("[%1] %2指令传输完成").arg(QDateTime::currentDateTime().toString("hh:mm:ss")).arg(cmdName));
+
+    qDebug() << "地面控制站：手动指令传输已停止";
 }
 
 // LED定时器槽函数（已废弃：改为状态保持逻辑，不再自动恢复）
@@ -2154,7 +2243,8 @@ void MainWindow::onTransmissionBlink()
 
 // DataTransmissionThread 实现 - 专门处理GS→ECU指令发送
 DataTransmissionThread::DataTransmissionThread(QObject *parent)
-    : QThread(parent), m_running(0), m_totalCommandsSent(0)
+    : QThread(parent), m_running(0), m_manualTransmissionActive(0),
+      m_manualCommand(CMD_STOP), m_totalCommandsSent(0)
 {
     qDebug() << "数据传输线程对象创建 - 主线程ID:" << QThread::currentThreadId();
     m_performanceTimer.start();
@@ -2220,6 +2310,22 @@ void DataTransmissionThread::sendCommand(FlightCommand cmd)
     }
 }
 
+// 开始手动传输特定指令（新增）
+void DataTransmissionThread::startManualTransmission(FlightCommand cmd)
+{
+    QMutexLocker locker(&m_manualCommandMutex);
+    m_manualCommand = cmd;
+    m_manualTransmissionActive.storeRelease(1);
+    qDebug() << "数据传输线程：开始手动传输指令 - " << QString::number(static_cast<int>(cmd), 16);
+}
+
+// 停止手动传输（新增）
+void DataTransmissionThread::stopManualTransmission()
+{
+    m_manualTransmissionActive.storeRelease(0);
+    qDebug() << "数据传输线程：停止手动传输";
+}
+
 void DataTransmissionThread::run()
 {
     qDebug() << "数据传输线程启动 - 线程ID:" << QThread::currentThreadId();
@@ -2229,41 +2335,47 @@ void DataTransmissionThread::run()
     sendTimer.start();
     const qint64 sendInterval = 1000; // 1000ms间隔
 
-    FlightCommand lastCommand = CMD_STOP; // 默认停机指令
-
     while (m_running.loadAcquire() != 0) {
-        // 检查是否有新指令（优化版本）
-        {
+        // 检查是否有手动传输激活
+        bool manualActive = m_manualTransmissionActive.loadAcquire() != 0;
+        FlightCommand currentCommand = CMD_STOP;
+
+        if (manualActive) {
+            // 手动传输模式：获取手动指令
+            QMutexLocker locker(&m_manualCommandMutex);
+            currentCommand = m_manualCommand;
+        } else {
+            // 非手动传输模式：检查队列中的指令（保持兼容性）
             QMutexLocker locker(&m_commandMutex);
             if (!m_commandQueue.isEmpty()) {
-                FlightCommand newCommand = m_commandQueue.dequeue();
-                if (newCommand != lastCommand) { // 只在指令变化时输出调试信息
-                    qDebug() << "数据传输线程：从队列取出新指令 - " << QString::number(static_cast<int>(newCommand), 16)
-                             << "（上一指令：" << QString::number(static_cast<int>(lastCommand), 16) << "）";
-                }
-                lastCommand = newCommand;
+                currentCommand = m_commandQueue.dequeue();
             }
         }
 
-        // 检查是否到了发送时间
-        if (sendTimer.elapsed() >= sendInterval) {
+        // 只有在手动传输模式下或队列有指令时才发送
+        bool shouldSend = manualActive || !m_commandQueue.isEmpty();
+
+        // 检查是否到了发送时间且需要发送
+        if (shouldSend && sendTimer.elapsed() >= sendInterval) {
             // 使用串口管理器检查连接状态并发送数据
             if (SerialPortManager::instance().isConnected()) {
                 // 构建并发送GS→ECU指令帧
-                GSToECUFrame frame = buildGSFrame(lastCommand);
+                GSToECUFrame frame = buildGSFrame(currentCommand);
 
                 QByteArray data(reinterpret_cast<const char*>(&frame), sizeof(GSToECUFrame));
                 qint64 bytesWritten = SerialPortManager::instance().writeData(data);
 
                 if (bytesWritten == data.size()) {
-                    emit commandSent(lastCommand);
+                    emit commandSent(currentCommand);
                     m_totalCommandsSent.fetchAndAddRelaxed(1);
 
                     // 减少成功发送的调试输出频率
                     static int sendCount = 0;
                     if (++sendCount % 50 == 0) { // 每50次发送输出一次
                         qDebug() << "数据传输线程：成功发送指令帧（已发送" << sendCount << "次）- 当前指令:"
-                                 << QString::number(static_cast<int>(lastCommand), 16) << " - 线程ID:" << QThread::currentThreadId();
+                                 << QString::number(static_cast<int>(currentCommand), 16)
+                                 << "模式:" << (manualActive ? "手动" : "队列")
+                                 << " - 线程ID:" << QThread::currentThreadId();
                     }
                 } else {
                     emit transmissionError(QString("指令发送失败，期望%1字节，实际%2字节").arg(data.size()).arg(bytesWritten));
@@ -2282,7 +2394,8 @@ void DataTransmissionThread::run()
                 qDebug() << "运行时间:" << m_performanceTimer.elapsed() << "毫秒";
                 qDebug() << "发送指令数:" << totalCommands << "条";
                 qDebug() << "指令发送速率:" << QString::number(commandRate, 'f', 2) << "指令/秒";
-                qDebug() << "当前指令:" << QString::number(static_cast<int>(lastCommand), 16).toUpper();
+                qDebug() << "当前指令:" << QString::number(static_cast<int>(currentCommand), 16).toUpper();
+                qDebug() << "手动传输模式:" << (manualActive ? "激活" : "未激活");
                 qDebug() << "指令队列大小:" << m_commandQueue.size() << "条";
                 qDebug() << "串口连接状态:" << (SerialPortManager::instance().isConnected() ? "已连接" : "未连接");
                 qDebug() << "发送间隔:" << sendInterval << "毫秒";
@@ -2297,7 +2410,10 @@ void DataTransmissionThread::run()
         // 优化的等待机制：动态调整等待时间
         {
             QMutexLocker locker(&m_commandMutex);
-            if (m_commandQueue.isEmpty() && m_running.loadAcquire() != 0) {
+            if (!shouldSend && m_running.loadAcquire() != 0) {
+                // 如果没有需要发送的内容，等待更长时间
+                m_commandAvailable.wait(&m_commandMutex, 100);
+            } else if (m_running.loadAcquire() != 0) {
                 // 根据发送间隔动态调整等待时间，避免不必要的唤醒
                 qint64 timeUntilNextSend = sendInterval - sendTimer.elapsed();
                 int waitTime = qMin(static_cast<int>(qMax(timeUntilNextSend, 10LL)), 100);

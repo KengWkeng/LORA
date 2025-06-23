@@ -291,6 +291,8 @@ public:
     void startTransmission();
     void stopTransmission();
     void sendCommand(FlightCommand cmd); // 线程安全的指令发送
+    void startManualTransmission(FlightCommand cmd); // 开始手动传输特定指令
+    void stopManualTransmission(); // 停止手动传输
 
 protected:
     void run() override;
@@ -304,6 +306,11 @@ private:
     QMutex m_commandMutex; // 指令队列互斥锁
     QQueue<FlightCommand> m_commandQueue; // 待发送指令队列
     QWaitCondition m_commandAvailable; // 指令可用条件变量
+
+    // 手动传输控制
+    QAtomicInt m_manualTransmissionActive; // 手动传输激活标志
+    FlightCommand m_manualCommand; // 手动传输的指令
+    QMutex m_manualCommandMutex; // 手动指令互斥锁
 
     // 性能监控变量
     QElapsedTimer m_performanceTimer;
@@ -415,6 +422,9 @@ private:
     // 传输控制 - 传输状态管理
     bool m_isTransmitting;
     bool m_autoStopTransmission; // 自动停止传输标志
+    bool m_manualTransmissionMode; // 手动传输模式标志
+    FlightCommand m_pendingCommand; // 待发送的指令
+    bool m_commandTransmissionActive; // 当前是否有指令正在传输
 
     // 图表
     QCustomPlot *m_rpmPlot;
@@ -469,6 +479,8 @@ private:
     void blinkRxDataLED(); // 新增：数据接收闪烁
     void blinkTransmissionLED(); // 新增：传输闪烁
     void updateTransmissionRecord(FlightCommand cmd); // 新增：更新传输记录
+    void startManualCommandTransmission(FlightCommand cmd); // 新增：开始手动指令传输
+    void stopManualCommandTransmission(); // 新增：停止手动指令传输
 };
 
 #endif // MAINWINDOW_H
